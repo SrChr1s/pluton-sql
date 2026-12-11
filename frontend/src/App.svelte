@@ -1,4 +1,5 @@
 <script lang="ts">
+  let editor = $state<{ goto: () => void }>()
   import { untrack } from 'svelte'
   import Icon from './components/Icon.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -69,6 +70,8 @@
     const h = setTimeout(() => { try { localStorage.setItem(LAYOUT, layout) } catch { /* no crítico */ } }, 300)
     return () => clearTimeout(h)
   })
+
+  ui.afterConnect = () => { panel = 'entities'; ui.connForm = null }
 
   function onkeydown(e: KeyboardEvent) {
     const mod = e.ctrlKey || e.metaKey
@@ -145,7 +148,7 @@
         <div class="work">
           <div class="editor" style:height="{editorPct}%">
             {#key q.id}
-              <QueryEditor bind:value={q.sql} driver={ws.active.driver} index={ws.indexFor(q.database)} onrun={(text) => ws.run(text)} />
+              <QueryEditor bind:this={editor} bind:value={q.sql} driver={ws.active.driver} index={ws.indexFor(q.database)} errorAt={q.errorPos} onrun={(text) => ws.run(text)} />
             {/key}
             <div class="fab">
               <button class="ghost" title="Abrir un script .sql (Ctrl+O)" onclick={() => ws.openFile()}><Icon name="folder" size={14} /> Abrir</button>
@@ -159,7 +162,7 @@
             </div>
           </div>
           <div class="hsplit" role="separator" aria-orientation="horizontal" aria-label="Redimensionar editor" onpointerdown={(e) => drag(e, 'y')}></div>
-          <div class="results"><ResultGrid result={q.result} error={q.error} running={q.running} /></div>
+          <div class="results"><ResultGrid result={q.result} error={q.error} errorPos={q.errorPos} running={q.running} onjump={() => editor?.goto()} /></div>
         </div>
       {:else if ws.dataTab}
         {#key ws.dataTab.id}<TableView tab={ws.dataTab} />{/key}

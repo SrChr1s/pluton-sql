@@ -173,6 +173,33 @@
     showMenu(e, items)
   }
 
+  /** Operaciones sobre una columna que cambian la estructura necesitan la estructura completa de la tabla: se lee al elegirlas. */
+  async function columnOp(s: string, t: Table, c: Column, kind: string) {
+    try {
+      const st = await api.describeTable(locOf(s, t.name))
+      ui.openSchema(locOf(s, t.name), kind, c.name, st)
+    } catch (err) {
+      ui.toast(`No se pudo leer la estructura de ${t.name}: ${errMsg(err)}`, 'err')
+    }
+  }
+
+  function columnMenu(e: MouseEvent, s: string, t: Table, c: Column) {
+    const items: MenuItem[] = [
+      { label: 'Copiar nombre', icon: 'copy', run: () => { void copyText(c.name); ui.toast('Nombre copiado') } },
+      { label: 'Copiar tabla.columna', icon: 'copy', run: () => { void copyText(`${t.name}.${c.name}`); ui.toast('Nombre copiado') } },
+      { label: 'Ver en la estructura', icon: 'layers', run: () => onstructure(db, s, t.name) },
+    ]
+    if (t.type !== 'view') {
+      items.push(
+        { label: '', sep: true },
+        { label: 'Modificar columna', icon: 'pencil', run: () => void columnOp(s, t, c, 'alter_column') },
+        { label: 'Renombrar columna', icon: 'pencil', run: () => void columnOp(s, t, c, 'rename_column') },
+        { label: 'Eliminar columna', icon: 'trash', danger: true, run: () => void columnOp(s, t, c, 'drop_column') },
+      )
+    }
+    showMenu(e, items)
+  }
+
   /** Patrón de árbol: ↑/↓ recorren las filas visibles, → despliega o baja al primer hijo, ← pliega; Inicio y Fin saltan a los extremos. */
   const key = (e: KeyboardEvent, fn: () => void, caret?: () => void, open: boolean | null = null) => {
     if (e.key === 'Enter') { e.preventDefault(); fn() }
@@ -205,7 +232,7 @@
     {@render row(depth, node(k).open, node(k).loading, t.type === 'view' ? 'view' : 'table', t.name, () => { ontable(db, s, t.name); void toggleTable(s, t.name) }, undefined, () => onstructure(db, s, t.name), undefined, () => toggleTable(s, t.name), (e) => tableMenu(e, s, t))}
     {#if node(k).open}
       {#each columns[k] ?? [] as c (c.name)}
-        <div class="col" style:padding-left="{8 + (depth + 1) * 14 + 16}px" title="{c.name} {c.type}{c.nullable ? '' : ' NOT NULL'}{c.default ? ' DEFAULT ' + c.default : ''}">
+        <div class="col" role="presentation" oncontextmenu={(e) => columnMenu(e, s, t, c)} style:padding-left="{8 + (depth + 1) * 14 + 16}px" title="{c.name} {c.type}{c.nullable ? '' : ' NOT NULL'}{c.default ? ' DEFAULT ' + c.default : ''}">
           <span class="cname">{#if c.primaryKey}<span class="pk"><Icon name="key" size={11} /></span>{/if}{c.name}</span>
           <span class="type">{c.type}{c.nullable ? '' : ' · NN'}</span>
         </div>

@@ -4,9 +4,11 @@
   import { parseJson, rowToJson } from '../lib/json'
   import { ui } from '../lib/ui.svelte'
   import { isNumericColumn } from '../lib/grid'
+  import { explainError } from '../lib/errors'
   import { affected } from '../lib/plural'
   import type { QueryResult } from '../lib/api'
-  let { result, error, running }: { result: QueryResult | null; error: string; running: boolean } = $props()
+  let { result, error, errorPos = null, running, onjump }: { result: QueryResult | null; error: string; errorPos?: { line: number; col: number } | null; running: boolean; onjump?: () => void } = $props()
+  const ex = $derived(explainError(error))
 
   const win = new RowWindow()
   win.rowH = 21
@@ -43,7 +45,13 @@
   {#if running}
     <div class="msg"><span class="orbit"></span> Ejecutando…</div>
   {:else if error}
-    <div class="msg err" role="alert"><pre>{error}</pre></div>
+    <div class="msg err" role="alert">
+      <div class="errbox">
+        {#if ex.title}<p class="etitle">{ex.title}</p>{#if ex.hint}<p class="ehint">{ex.hint}</p>{/if}{/if}
+        {#if errorPos && onjump}<button class="ghost jump" onclick={onjump}>Ir al error · línea {errorPos.line}, columna {errorPos.col}</button>{/if}
+        <pre>{ex.raw}</pre>
+      </div>
+    </div>
   {:else if !result}
     <div class="keys">
       {#each shortcuts as [label, combos]}
@@ -105,5 +113,10 @@
   .msg.hint { flex-direction: column; gap: 8px; }
   .msg.ok { color: var(--ok); }
   .msg.err { justify-content: flex-start; align-items: flex-start; color: var(--danger); overflow: auto; }
-  pre { margin: 0; white-space: pre-wrap; font: 12.5px var(--mono); }
+  .errbox { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 100%; }
+  .etitle { margin: 0; font-weight: 600; font-size: 14px; }
+  .ehint { margin: 0; color: var(--text); }
+  .jump { padding: 2px 8px; color: var(--accent); }
+  .msg.err pre { color: var(--muted); }
+  pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px var(--mono); }
 </style>

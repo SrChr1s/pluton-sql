@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { EditorView, keymap } from '@codemirror/view'
-  import { EditorState, Prec, Compartment } from '@codemirror/state'
+  import { EditorView, keymap, Decoration, type DecorationSet } from '@codemirror/view'
+  import { EditorState, Prec, Compartment, StateEffect, StateField } from '@codemirror/state'
   import { basicSetup } from 'codemirror'
   import { sql, PostgreSQL, MySQL, SQLite, MSSQL } from '@codemirror/lang-sql'
   import { oneDark } from '@codemirror/theme-one-dark'
@@ -9,7 +9,27 @@
   import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete'
   import { complete, type SchemaIndex, type Suggestion } from '../lib/sqlcomplete'
 
-  let { value = $bindable(''), driver, index = null, onrun }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string) => void } = $props()
+  let { value = $bindable(''), driver, index = null, onrun, errorAt = null }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string) => void; /** Tramo del texto donde falló la última ejecución. Se quita al editar. */ errorAt?: { from: number; to: number } | null } = $props()
+
+  // Subrayado del punto del error: lo pone el efecto y lo quita cualquier edición.
+  const setErr = StateEffect.define<{ from: number; to: number } | null>()
+  const errMark = Decoration.mark({ class: 'cm-sqlerr' })
+  const errField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(d, tr) {
+      if (tr.docChanged) d = Decoration.none
+      for (const e of tr.effects) if (e.is(setErr)) d = e.value ? Decoration.set([errMark.range(e.value.from, Math.max(e.value.to, e.value.from + 1))]) : Decoration.none
+      return d
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+
+  /** Lleva el cursor al error y enfoca el editor. */
+  export function goto() {
+    if (!view || !errorAt) return
+    view.dispatch({ selection: { anchor: Math.min(errorAt.from, view.state.doc.length) }, effects: EditorView.scrollIntoView(errorAt.from, { y: 'center' }) })
+    view.focus()
+  }
 
   const dialects: Record<string, typeof PostgreSQL> = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite, mssql: MSSQL }
   const themeSlot = new Compartment()
@@ -23,6 +43,7 @@
     '.cm-gutters': { backgroundColor: 'var(--surface)', color: 'var(--muted)', border: 'none' },
     '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--hover)' },
     '&.cm-focused': { outline: 'none' },
+    '.cm-sqlerr': { textDecoration: 'underline wavy var(--danger)', textUnderlineOffset: '3px', backgroundColor: 'color-mix(in srgb, var(--danger) 16%, transparent)' },
   })
   // Prec.highest: que el fondo y las fuentes de la app prevalezcan sobre los de One Dark.
   const themeExt = (dark: boolean) => (dark ? [oneDark, Prec.highest(base)] : [Prec.highest(base)])
@@ -60,6 +81,7 @@
         doc: value,
         extensions: [
           basicSetup,
+          errField,
           themeSlot.of(themeExt(theme.resolved === 'dark')),
           sql({ dialect: dialects[driver] ?? PostgreSQL, upperCaseKeywords: true }),
           // Se suma a las palabras clave que ya ofrece el lenguaje SQL.
@@ -76,6 +98,14 @@
   $effect(() => {
     const dark = theme.resolved === 'dark'
     if (view) view.dispatch({ effects: themeSlot.reconfigure(themeExt(dark)) })
+  })
+
+  // Una ejecución nueva con error marca el tramo y lo trae a la vista; una sin error (o null) lo quita.
+  $effect(() => {
+    const e = errorAt
+    if (!view) return
+    const ok = e && e.from <= view.state.doc.length
+    view.dispatch({ effects: ok ? [setErr.of({ from: e.from, to: Math.min(e.to, view.state.doc.length) }), EditorView.scrollIntoView(e.from, { y: 'nearest' })] : setErr.of(null) })
   })
 
   // Permite que el padre reemplace el texto.

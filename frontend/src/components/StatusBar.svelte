@@ -47,6 +47,8 @@
       <span>Ejecutando…</span>
     {:else if r}
       <span>{r.isQuery ? `${rows(r.rows.length)}${r.truncated ? ' (truncado)' : ''}` : affected(r.rowsAffected)} · {r.durationMs} ms</span>
+    {:else if q?.error}
+      <span class="err">Error · la consulta falló</span>
     {:else if q}
       <span>Sin datos</span>
     {/if}
@@ -72,6 +74,7 @@
   .name { overflow: hidden; text-overflow: ellipsis; }
   /* Sin conexión no hay botón que aporte el margen (.left no lleva padding): hace falta uno propio, y mayor para librar la esquina redondeada de la ventana. */
   .left > .name { padding: 0 16px; }
+  .err { color: var(--danger); font-weight: 500; }
   .grow { flex: 1; }
   .drv { font-weight: 500; color: var(--accent); }
   .ver { color: var(--accent); font-variant-numeric: tabular-nums; }

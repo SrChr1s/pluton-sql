@@ -1,4 +1,5 @@
 import { setProfileLookup, confirmSql } from './writeguard'
+import { explainError, errorPosition, lineCol, type ErrorPos } from './errors'
 import { api, errMsg, type Profile, type Routine, type QueryResult, type Workspace as WorkspaceInfo } from './api'
 import { TableState, type TableLocation } from './table.svelte'
 import { DiagramState } from './diagram.svelte'
@@ -16,6 +17,8 @@ export type QueryTab = {
   bound: boolean
   result: QueryResult | null
   error: string
+  /** Dónde falló el SQL, como posición en el texto del editor (null si no se sabe o el texto cambió). */
+  errorPos: ErrorPos | null
   running: boolean
   queryId: string
   /** Archivo .sql asociado ('' = consulta sin archivo). savedSql es lo último guardado/abierto, para detectar cambios. */
@@ -261,7 +264,14 @@ class Workspace {
     try {
       this.dbLists[p.id] = await api.databases(p.id) // siempre: la lista cacheada puede ser de una sesión que ya no conecta
     } catch (e) {
-      ui.toast(`No se pudo conectar a «${p.name}»: ${errMsg(e)}`, 'err')
+      const ex = explainError(errMsg(e))
+      ui.toast(`No se pudo conectar a «${p.name}»${ex.title ? `: ${ex.title.charAt(0).toLowerCase()}${ex.title.slice(1)}` : ''}`, 'err', {
+        detail: [ex.hint, ex.raw].filter(Boolean).join('\n'),
+        actions: [
+          { label: 'Reintentar', run: () => void this.connect(p).then((ok) => ok && ui.afterConnect()) },
+          { label: 'Editar conexión', run: () => (ui.connForm = { profile: p }) },
+        ],
+      })
       return false
     } finally {
       this.connecting = ''
@@ -327,7 +337,7 @@ class Workspace {
       title: opts.title ?? this.freeTitle(),
       sql: opts.sql ?? '',
       database: opts.database ?? this.treeDb,
-      bound: false, result: null, error: '', running: false, queryId: '',
+      bound: false, result: null, error: '', errorPos: null, running: false, queryId: '',
       filePath: '', savedSql: '', crlf: false, lastSql: '',
     })
   }
@@ -394,6 +404,7 @@ class Workspace {
     this.markDbOpen(db)
     t.running = true
     t.error = ''
+    t.errorPos = null
     t.queryId = crypto.randomUUID()
     try {
       // Prototipo nulo: Svelte no envuelve en proxies reactivos las filas del resultado (miles de celdas).
@@ -403,6 +414,10 @@ class Workspace {
     } catch (e) {
       t.error = errMsg(e)
       t.result = null
+      // La posición es relativa a lo que se ejecutó: si fue una selección, se traslada al texto completo del editor.
+      const pos = errorPosition(explainError(t.error), q)
+      const shift = q === t.sql ? 0 : t.sql.indexOf(q)
+      t.errorPos = pos && shift >= 0 ? { from: pos.from + shift, to: pos.to + shift, ...lineCol(t.sql, pos.from + shift) } : null
     }
     t.running = false
     this.historyVersion++
@@ -597,7 +612,7 @@ class Workspace {
       const raw = JSON.parse(saved) as Pick<QueryTab, 'title' | 'sql' | 'database' | 'filePath' | 'savedSql' | 'crlf'>[]
       return raw.map((r): QueryTab => ({
         kind: 'query', id: crypto.randomUUID(), title: r.title, sql: r.sql, database: '', bound: false, // se entra siempre a la base del perfil, no a la última usada
-        result: null, error: '', running: false, queryId: '',
+        result: null, error: '', errorPos: null, running: false, queryId: '',
         filePath: r.filePath ?? '', savedSql: r.savedSql ?? '', crlf: r.crlf ?? false, lastSql: '',
       }))
     } catch {

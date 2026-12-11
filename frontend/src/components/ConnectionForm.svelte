@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte'
   import { ws } from '../lib/workspace.svelte'
   import { COLORS, ENVS } from '../lib/env'
+  import { describeError } from '../lib/errors'
 
   let { profile, cloneOf = '', onsaved, oncancel, onclone }: {
     profile: Profile | null
@@ -49,7 +50,7 @@
   async function test() {
     busy = true; status = null
     try { await check(); status = { ok: true, msg: 'Conexión exitosa' } }
-    catch (e) { status = { ok: false, msg: errMsg(e) } }
+    catch (e) { status = { ok: false, msg: describeError(errMsg(e)) } }
     busy = false
   }
   async function save(connect: boolean) {
@@ -60,7 +61,7 @@
       status = { ok: true, msg: 'Comprobando la conexión…' }
       try { await check() }
       catch (e) {
-        status = { ok: false, msg: `No se pudo conectar, así que no se guardó: ${errMsg(e)}\nCorrige los datos, o usa «Guardar» para guardarla sin conectar.` }
+        status = { ok: false, msg: `No se pudo conectar, así que no se guardó. ${describeError(errMsg(e))}\nCorrige los datos, o usa «Guardar» para guardarla sin conectar.` }
         busy = false
         return
       }

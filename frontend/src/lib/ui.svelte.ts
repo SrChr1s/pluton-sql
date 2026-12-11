@@ -22,7 +22,8 @@ export type CellView = { loc: TableLocation; column: string; key: Record<string,
 /** Texto JSON que se está inspeccionando. */
 export type JsonView = { title: string; text: string }
 
-export type Toast = { id: number; msg: string; kind: 'ok' | 'err' }
+export type ToastAction = { label: string; run: () => void }
+export type Toast = { id: number; msg: string; kind: 'ok' | 'err'; /** Qué probar o el texto técnico, en pequeño. */ detail?: string; actions?: ToastAction[] }
 export type PromptOptions = { title: string; label: string; value?: string; confirmLabel?: string }
 
 class UI {
@@ -43,11 +44,15 @@ class UI {
   private toastSeq = 0
 
   /** Aviso breve que desaparece solo; los errores duran más. */
-  toast(msg: string, kind: 'ok' | 'err' = 'ok') {
+  toast(msg: string, kind: 'ok' | 'err' = 'ok', opts: { detail?: string; actions?: ToastAction[] } = {}) {
     const id = ++this.toastSeq
-    this.toasts.push({ id, msg, kind })
-    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'err' ? 7000 : 3000)
+    this.toasts.push({ id, msg, kind, ...opts })
+    // Un aviso con acciones se queda más: hay que dar tiempo a leerlo y a decidir.
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), opts.actions ? 20000 : kind === 'err' ? 7000 : 3000)
   }
+
+  /** Lo que hay que hacer en la interfaz cuando una conexión se establece desde fuera del panel (p. ej. «Reintentar» de un aviso). */
+  afterConnect: () => void = () => {}
 
   dismissToast(id: number) {
     this.toasts = this.toasts.filter((t) => t.id !== id)
