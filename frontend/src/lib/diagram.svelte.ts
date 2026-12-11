@@ -1,5 +1,5 @@
 import { api, errMsg } from './api'
-import { bounds, fitTransform, layout, type Box, type DTable } from './diagram'
+import { bounds, fitTransform, layout, neighborhood, type Box, type DTable } from './diagram'
 
 export type DiagramLocation = { profile: string; database: string; schema: string }
 
@@ -10,7 +10,14 @@ const READABLE = 0.75
 /** Estado de una pestaña de diagrama: tablas leídas, posición de cada caja y encuadre. */
 export class DiagramState {
   readonly loc: DiagramLocation
+  /** Todas las tablas leídas del esquema. */
+  all = $state.raw<DTable[]>([])
+  /** Las que se dibujan: todas, o solo el entorno de `focus`. */
   tables = $state.raw<DTable[]>([])
+  /** Tabla en torno a la que se dibuja ('' = el esquema completo). */
+  focus = $state('')
+  /** Se pidió una tabla que ya no existe en el esquema: se dibuja entero y se avisa. */
+  missing = $state('')
   /** Sin proxy profundo: cada caja arrastra su lista de columnas y con cientos de tablas se nota. Se mueve con moveBox. */
   boxes = $state.raw<Record<string, Box>>({})
   loading = $state(false)
@@ -26,31 +33,56 @@ export class DiagramState {
   /** El último encuadre no cabe entero a una escala legible: el resto se alcanza arrastrando. */
   clipped = $state(false)
   /** Ya se encuadró una vez (la primera carga ajusta el zoom; las siguientes respetan el del usuario). */
-  fitted = false
+  fitted = $state(false)
 
-  constructor(loc: DiagramLocation) {
+  constructor(loc: DiagramLocation, focus = '') {
     this.loc = loc
+    this.focus = focus
   }
 
-  private get key() { return `${POS}${this.loc.profile}|${this.loc.database}|${this.loc.schema}` }
+  /** Las posiciones del esquema entero y las de cada entorno de tabla se recuerdan por separado. */
+  private get key() { return `${POS}${this.loc.profile}|${this.loc.database}|${this.loc.schema}${this.focus ? `#${this.focus}` : ''}` }
 
   async load() {
     this.loading = true
     this.error = ''
     try {
       const d = await api.diagram(this.loc.profile, this.loc.database, this.loc.schema)
-      this.tables = (d.tables ?? []).map((t) => ({
+      this.all = (d.tables ?? []).map((t) => ({
         name: t.name,
         columns: (t.columns ?? []).map((c) => ({ name: c.name, type: c.type, primaryKey: c.primaryKey, nullable: c.nullable })),
         foreignKeys: (t.foreignKeys ?? []).map((f) => ({ name: f.name, columns: f.columns ?? [], refSchema: f.refSchema, refTable: f.refTable, refColumns: f.refColumns ?? [], onUpdate: f.onUpdate, onDelete: f.onDelete })),
       }))
-      this.omitted = Math.max(0, (d.total ?? 0) - this.tables.length)
+      this.omitted = Math.max(0, (d.total ?? 0) - this.all.length)
       this.errors = d.errors ?? []
+      this.scope()
       this.arrange(true)
     } catch (e) {
       this.error = errMsg(e)
     }
     this.loading = false
+  }
+
+  /** Elige qué tablas se dibujan según `focus`. Si la tabla ya no existe, vuelve al esquema completo. */
+  private scope() {
+    this.missing = ''
+    if (this.focus) {
+      const n = neighborhood(this.all, this.focus, this.loc.schema)
+      if (n.length) { this.tables = n; return }
+      this.missing = this.focus
+      this.focus = ''
+    }
+    this.tables = this.all
+  }
+
+  /** Cambia entre el entorno de una tabla ('' = esquema completo) y recoloca y encuadra. */
+  setFocus(name: string) {
+    this.focus = name
+    this.scope()
+    this.hovered = ''
+    this.filter = ''
+    this.arrange(true)
+    this.fitted = false // la vista vuelve a encuadrar sola cuando se conoce su tamaño
   }
 
   /** Dispone las cajas; con keepSaved, recupera la posición que el usuario dejó a cada una. */

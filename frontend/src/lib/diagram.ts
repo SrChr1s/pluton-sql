@@ -62,6 +62,20 @@ export function buildEdges(tables: DTable[], schema: string): Edge[] {
   return out
 }
 
+/**
+ * Las tablas del entorno inmediato de `name`: ella, las que ella referencia y las que la referencian (un salto, en
+ * cualquier sentido). Conserva el orden de `tables`; devuelve [] si la tabla no existe.
+ */
+export function neighborhood(tables: DTable[], name: string, schema: string): DTable[] {
+  const self = tables.find((t) => t.name === name)
+  if (!self) return []
+  const keep = new Set([name])
+  const local = (f: DFk) => !f.refSchema || f.refSchema === schema
+  for (const f of self.foreignKeys) if (local(f)) keep.add(f.refTable)
+  for (const t of tables) if (t.foreignKeys.some((f) => local(f) && f.refTable === name)) keep.add(t.name)
+  return tables.filter((t) => keep.has(t.name))
+}
+
 /** Capa de cada tabla: 0 para las que no dependen de ninguna; el resto, una más que la más profunda de sus padres. */
 function layers(names: string[], parents: Map<string, Set<string>>): Map<string, number> {
   const memo = new Map<string, number>()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bounds, buildEdges, edgePath, fitTransform, layout, rowY, shownColumns, HEADER, ROW, type DTable } from './diagram'
+import { neighborhood, bounds, buildEdges, edgePath, fitTransform, layout, rowY, shownColumns, HEADER, ROW, type DTable } from './diagram'
 
 const col = (name: string, primaryKey = false) => ({ name, type: 'int', primaryKey, nullable: true })
 const fk = (refTable: string, column: string, refColumn = 'id', refSchema = '') => ({ name: `fk_${column}`, columns: [column], refSchema, refTable, refColumns: [refColumn] })
@@ -133,5 +133,33 @@ describe('fitTransform', () => {
   it('sin contenido o sin tamaño deja la identidad', () => {
     expect(fitTransform(null, 100, 100)).toEqual({ x: 0, y: 0, k: 1, clipped: false })
     expect(fitTransform({ x: 0, y: 0, w: 10, h: 10 }, 0, 0)).toEqual({ x: 0, y: 0, k: 1, clipped: false })
+  })
+})
+
+describe('neighborhood', () => {
+  const t = (name: string, ...refs: string[]): DTable => ({
+    name, columns: [{ name: 'id', type: 'INT', primaryKey: true, nullable: false }],
+    foreignKeys: refs.map((r, i) => ({ name: `fk${i}`, columns: ['x'], refSchema: '', refTable: r, refColumns: ['id'] })),
+  })
+  const all = [t('pais'), t('ciudad', 'pais'), t('cliente', 'ciudad'), t('pedido', 'cliente'), t('linea', 'pedido', 'producto'), t('producto'), t('suelta')]
+  const names = (ts: DTable[]) => ts.map((x) => x.name)
+
+  it('incluye la tabla, las que referencia y las que la referencian, y nada más', () => {
+    expect(names(neighborhood(all, 'cliente', ''))).toEqual(['ciudad', 'cliente', 'pedido'])
+    expect(names(neighborhood(all, 'pedido', ''))).toEqual(['cliente', 'pedido', 'linea'])
+  })
+  it('un solo salto: no arrastra a los vecinos de los vecinos', () => {
+    expect(names(neighborhood(all, 'pais', ''))).toEqual(['pais', 'ciudad'])
+  })
+  it('una tabla sin relaciones es solo ella; una inexistente, nada', () => {
+    expect(names(neighborhood(all, 'suelta', ''))).toEqual(['suelta'])
+    expect(neighborhood(all, 'zzz', '')).toEqual([])
+  })
+  it('una autorreferencia no duplica la tabla', () => {
+    expect(names(neighborhood([t('empleado', 'empleado')], 'empleado', ''))).toEqual(['empleado'])
+  })
+  it('ignora las claves hacia otro esquema', () => {
+    const otra: DTable = { name: 'x', columns: [], foreignKeys: [{ name: 'f', columns: ['a'], refSchema: 'otro', refTable: 'cliente', refColumns: ['id'] }] }
+    expect(names(neighborhood([...all, otra], 'cliente', 'public'))).toEqual(['ciudad', 'cliente', 'pedido'])
   })
 })

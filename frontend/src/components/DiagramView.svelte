@@ -14,6 +14,9 @@
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null)
   let svg = $state<SVGSVGElement>()
 
+  // El título de la pestaña sigue al foco: «Diagrama · tabla» o «Diagrama · esquema».
+  $effect(() => { tab.title = st.focus ? `Diagrama · ${st.focus}` : st.loc.schema ? `Diagrama · ${st.loc.schema}` : 'Diagrama' })
+
   // La primera vez que hay tablas y se conoce el tamaño de la vista, se encuadra todo el diagrama.
   $effect(() => { if (!st.loading && !st.fitted && w > 0 && h > 0 && st.tables.length) st.fit(w, h) })
 
@@ -127,6 +130,7 @@
     menu = { x, y, items: [
       { label: 'Abrir datos', icon: 'table', run: () => openData(name) },
       { label: 'Ver estructura', icon: 'layers', run: () => ws.openTable(st.loc.database, st.loc.schema, name, 'structure') },
+      ...(st.focus === name ? [] : [{ label: 'Ver solo esta tabla y sus relaciones', icon: 'diagram', run: () => st.setFocus(name) }]),
       { label: 'Copiar nombre', icon: 'copy', run: () => { void copyText(name); ui.toast('Nombre copiado') } },
     ] }
   }
@@ -144,7 +148,10 @@
 
 <div class="dv">
   <div class="bar">
-    <span class="info">{st.tables.length} tabla{st.tables.length === 1 ? '' : 's'} · {edges.length} relacion{edges.length === 1 ? '' : 'es'}{st.clipped ? ' · no cabe entero a esta escala: arrastra para ver el resto' : ''}</span>
+    {#if st.focus}
+      <button class="ghost" title="Volver al diagrama del esquema completo" onclick={() => st.setFocus('')}><Icon name="left" size={13} /> Esquema completo</button>
+    {/if}
+    <span class="info">{#if st.focus}<b>{st.focus}</b> y sus relacionadas:{' '}{/if}{st.tables.length} tabla{st.tables.length === 1 ? '' : 's'} · {edges.length} relacion{edges.length === 1 ? '' : 'es'}{#if st.focus && st.tables.length === 1} (esta tabla no tiene relaciones){/if}{st.clipped ? ' · no cabe entero a esta escala: arrastra para ver el resto' : ''}</span>
     <label class="search">
       <input placeholder="Buscar tabla…" bind:value={st.filter} aria-label="Buscar tabla en el diagrama" title="Intro lleva la vista a las coincidencias; Esc limpia" onkeydown={searchKey} />
       {#if st.filter}<button class="ghost icon" aria-label="Limpiar búsqueda" onclick={() => (st.filter = '')}><Icon name="x" size={12} /></button>{/if}
@@ -159,7 +166,13 @@
   </div>
 
   {#if st.omitted > 0}
-    <div class="banner" role="status">Se dibujan {st.tables.length} de {st.tables.length + st.omitted} tablas del esquema (el máximo). Usa <b>Ver estructura</b> en las demás.</div>
+    <div class="banner" role="status">
+      {#if st.focus}Se leyeron {st.all.length} de {st.all.length + st.omitted} tablas del esquema (el máximo): puede faltar alguna relación de <b>{st.focus}</b>.
+      {:else}Se dibujan {st.tables.length} de {st.tables.length + st.omitted} tablas del esquema (el máximo). Usa <b>Ver estructura</b> en las demás.{/if}
+    </div>
+  {/if}
+  {#if st.missing}
+    <div class="banner" role="status">La tabla <b>{st.missing}</b> ya no existe en el esquema: se muestra el diagrama completo.</div>
   {/if}
   {#if st.errors.length}
     <div class="banner err" role="alert">No se pudo leer {st.errors.length} tabla{st.errors.length === 1 ? '' : 's'}: {st.errors.slice(0, 3).join(' · ')}{st.errors.length > 3 ? '…' : ''}</div>
@@ -204,7 +217,7 @@
           {@const b = st.boxes[t.name]}
           {#if b}
             {@const fks = fkCols.get(t.name)}
-            <g class="tbl" tabindex="0" role="button" aria-roledescription="tabla del diagrama" aria-label={describe(t.name)} class:faded={faded(t.name)} class:match={filtering && st.matches(t.name)}
+            <g class="tbl" tabindex="0" role="button" aria-roledescription="tabla del diagrama" aria-label={describe(t.name)} class:faded={faded(t.name)} class:match={filtering && st.matches(t.name)} class:focus={st.focus === t.name}
                transform="translate({b.x} {b.y})" onpointerdown={(e) => down(e, 'box', t.name)} onpointerenter={() => { if (!dragging) st.hovered = t.name }}
                onpointerleave={() => { if (!dragging) st.hovered = '' }} onfocus={(e) => { st.hovered = t.name; if ((e.currentTarget as Element).matches(':focus-visible')) reveal(t.name) }} onblur={() => { if (st.hovered === t.name) st.hovered = '' }}
                onkeydown={(e) => tableKey(e, t.name)} ondblclick={() => openData(t.name)} oncontextmenu={(e) => tableMenu(e, t.name)}>
@@ -269,6 +282,8 @@
   .tbl .body { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
   .tbl { outline: none; }
   .tbl:hover .body, .tbl.match .body { stroke: var(--accent); }
+  .tbl.focus .body { stroke: var(--accent); stroke-width: 2; }
+  .tbl.focus .head { fill: var(--accent-soft); }
   .tbl:focus-visible .body { stroke: var(--accent); stroke-width: 2.5; }
   .tbl .head { fill: var(--surface-2); }
   .tbl.faded { opacity: .28; }

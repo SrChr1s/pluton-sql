@@ -482,18 +482,18 @@ class Workspace {
     tab.state.load()
   }
 
-  /** Abre el diagrama entidad-relación de un esquema (reutiliza la pestaña si ya está abierta). */
-  openDiagram(database: string, schema: string) {
+  /** Abre el diagrama entidad-relación de un esquema, o solo el entorno de `table` (reutiliza la pestaña si ya está abierta). */
+  openDiagram(database: string, schema: string, table = '') {
     const p = this.active
     if (!p) return
-    const open = this.tabs.find((t): t is DiagramTab => t.kind === 'diagram' && t.state.loc.database === database && t.state.loc.schema === schema)
+    const open = this.tabs.find((t): t is DiagramTab => t.kind === 'diagram' && t.state.loc.database === database && t.state.loc.schema === schema && t.state.focus === table)
     if (open) {
       this.select(open.id)
       return
     }
     this.markDbOpen(database)
-    const state = new DiagramState({ profile: p.id, database, schema })
-    const tab = this.add<DiagramTab>({ kind: 'diagram', id: crypto.randomUUID(), title: schema ? `Diagrama · ${schema}` : 'Diagrama', database, state })
+    const state = new DiagramState({ profile: p.id, database, schema }, table)
+    const tab = this.add<DiagramTab>({ kind: 'diagram', id: crypto.randomUUID(), title: table ? `Diagrama · ${table}` : schema ? `Diagrama · ${schema}` : 'Diagrama', database, state })
     void tab.state.load()
   }
 

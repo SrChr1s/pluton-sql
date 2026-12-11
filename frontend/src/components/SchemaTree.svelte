@@ -138,7 +138,7 @@
   function schemaMenu(e: MouseEvent, s: string) {
     showMenu(e, [
       { label: 'Nueva tabla', icon: 'table', run: () => oncreate(db, s) },
-      { label: 'Ver diagrama', icon: 'diagram', run: () => ws.openDiagram(db, s) },
+      { label: 'Ver diagrama del esquema', icon: 'diagram', run: () => ws.openDiagram(db, s) },
       { label: 'Generar scripts…', icon: 'file', run: () => (ui.scripting = { profile: profile.id, database: db, schema: s }) },
       { label: 'Recargar', icon: 'refresh', run: () => { void loadTables(s); if (routines[s]) void api.routines(profile.id, db, s).then((r) => (routines[s] = r)) } },
     ])
@@ -157,6 +157,7 @@
     const items: MenuItem[] = [
       { label: 'Abrir datos', icon: 'table', run: () => ontable(db, s, t.name) },
       { label: 'Ver estructura', icon: 'layers', run: () => onstructure(db, s, t.name) },
+      ...(t.type === 'view' ? [] : [{ label: 'Ver diagrama', icon: 'diagram', run: () => ws.openDiagram(db, s, t.name) }]),
       { label: 'Consultar (SELECT)', icon: 'sql', run: () => ws.openTableAsSql(db, s, t.name) },
       scriptItem({ schema: s, name: t.name, kind: t.type === 'view' ? 'view' : 'table', args: '', id: '' } as ScriptObject,
         t.type === 'view' ? ['create', 'drop', 'select'] : ['create', 'drop', 'select', 'insert', 'data']),
