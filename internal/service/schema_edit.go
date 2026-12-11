@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // SchemaEditService modifica la estructura (columnas, índices, claves foráneas, tablas).
@@ -38,8 +39,25 @@ func (s *SchemaEditService) plan(ctx context.Context, ref TableRef, op SchemaOp)
 func (s *SchemaEditService) Preview(ref TableRef, op SchemaOp) (*SchemaPlan, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dataTimeout)
 	defer cancel()
-	p, _, err := s.plan(ctx, ref, op)
+	p, db, err := s.plan(ctx, ref, op)
+	if err == nil && op.Kind == "drop_table" && len(p.Statements) > 0 && !strings.HasPrefix(p.Statements[0], "DROP VIEW") {
+		s.warnReferences(ctx, p, db, ref)
+	}
 	return p, err
+}
+
+// warnReferences añade al plan de un borrado las tablas que apuntan a la borrada con una clave foránea.
+// Es un aviso: si no se puede averiguar, el plan se devuelve igual.
+func (s *SchemaEditService) warnReferences(ctx context.Context, p *SchemaPlan, db *sql.DB, ref TableRef) {
+	_, d, err := s.pools.Get(ctx, ref.Profile, ref.Database)
+	if err != nil {
+		return
+	}
+	refs, err := referencingTables(ctx, db, d, ref.Database, ref.Schema, ref.Table)
+	if err != nil || len(refs) == 0 {
+		return
+	}
+	p.Warnings = append(p.Warnings, "La referencian por clave foránea: "+strings.Join(refs, ", ")+". Borrarla puede fallar o dejar esas tablas sin su relación.")
 }
 
 // Apply ejecuta la operación. En PostgreSQL, SQLite y SQL Server todas las sentencias van en una

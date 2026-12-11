@@ -340,3 +340,29 @@ func TestBuildPlanColumnComments(t *testing.T) {
 		t.Errorf("el límite exacto debe aceptarse: %v", err)
 	}
 }
+
+func TestDropTablePreviewWarnsReferences(t *testing.T) {
+	_, db := newData(t)
+	for _, q := range []string{
+		`CREATE TABLE padre2 (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE hijo_a (id INTEGER PRIMARY KEY, p INT REFERENCES padre2 (id))`,
+		`CREATE TABLE hijo_b (id INTEGER PRIMARY KEY, p INT REFERENCES padre2 (id), q INT REFERENCES padre2 (id))`,
+		`CREATE TABLE suelta (id INTEGER PRIMARY KEY)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	edit := NewSchemaEditService(fakePools{db, mustDialect(t)})
+	p, err := edit.Preview(ref("padre2"), SchemaOp{Kind: "drop_table"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(p.Warnings, "\n")
+	if !strings.Contains(joined, "hijo_a, hijo_b") || strings.Contains(joined, "suelta") {
+		t.Errorf("el aviso debe listar una vez cada tabla que referencia: %q", joined)
+	}
+	if p, _ := edit.Preview(ref("suelta"), SchemaOp{Kind: "drop_table"}); strings.Contains(strings.Join(p.Warnings, ""), "referencian") {
+		t.Errorf("una tabla sin referencias no debe avisar: %v", p.Warnings)
+	}
+}

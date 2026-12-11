@@ -29,11 +29,18 @@ type ConnectionProfile struct {
 	TLSMinVersion string `json:"tlsMinVersion"`
 	// Color es la etiqueta de color de la conexión: "" (sin color) o "#rrggbb".
 	Color string `json:"color"`
+	// Env es el entorno de la conexión, solo informativo y para avisar al operador: "" (sin definir), "dev", "test" o "prod".
+	Env string `json:"env"`
+	// ConfirmWrites pide confirmación en la interfaz antes de escribir (consultas que modifican datos o estructura, cambios de la rejilla, importaciones y cambios de esquema).
+	ConfirmWrites bool `json:"confirmWrites"`
 	// Workspace es el id del workspace al que pertenece ("" = ninguno).
 	Workspace string `json:"workspace"`
 }
 
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// validEnv son los entornos admitidos; "" significa sin definir.
+var validEnv = map[string]bool{"": true, "dev": true, "test": true, "prod": true}
 
 // Store guarda los perfiles en un archivo JSON.
 type Store struct {
@@ -122,6 +129,9 @@ func (s *Store) Get(id string) (ConnectionProfile, error) {
 func (s *Store) Save(p ConnectionProfile) (ConnectionProfile, error) {
 	if p.Color != "" && !colorRe.MatchString(p.Color) {
 		return p, fmt.Errorf("color %q no válido: se espera #rrggbb", p.Color)
+	}
+	if !validEnv[p.Env] {
+		return p, fmt.Errorf("entorno %q no válido: se espera dev, test o prod", p.Env)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

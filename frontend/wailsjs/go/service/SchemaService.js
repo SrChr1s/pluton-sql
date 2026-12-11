@@ -10,6 +10,10 @@ export function Databases(arg1) {
   return window['go']['service']['SchemaService']['Databases'](arg1);
 }
 
+export function Diagram(arg1, arg2, arg3) {
+  return window['go']['service']['SchemaService']['Diagram'](arg1, arg2, arg3);
+}
+
 export function Index(arg1, arg2) {
   return window['go']['service']['SchemaService']['Index'](arg1, arg2);
 }

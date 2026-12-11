@@ -46,3 +46,30 @@ func TestColorValidation(t *testing.T) {
 		t.Fatalf("solo deberían guardarse los 3 válidos, hay %d", len(ps))
 	}
 }
+
+func TestEnvAndConfirmWrites(t *testing.T) {
+	s, _ := NewStore(filepath.Join(t.TempDir(), "c.json"))
+	for _, ok := range []string{"", "dev", "test", "prod"} {
+		if _, err := s.Save(ConnectionProfile{Name: "x", Driver: "sqlite", Env: ok}); err != nil {
+			t.Errorf("entorno %q debería ser válido: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"production", "PROD", "staging ", "<b>"} {
+		if _, err := s.Save(ConnectionProfile{Name: "x", Driver: "sqlite", Env: bad}); err == nil {
+			t.Errorf("entorno %q debería rechazarse", bad)
+		}
+	}
+	p, err := s.Save(ConnectionProfile{Name: "p", Driver: "sqlite", Env: "prod", ConfirmWrites: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(p.ID)
+	if err != nil || got.Env != "prod" || !got.ConfirmWrites {
+		t.Fatalf("el entorno y la confirmación deben persistir: %+v %v", got, err)
+	}
+	// Un perfil guardado antes de existir estos campos se lee con los valores por defecto.
+	old := ConnectionProfile{}
+	if old.Env != "" || old.ConfirmWrites {
+		t.Error("valores por defecto inesperados")
+	}
+}

@@ -7,6 +7,8 @@ export function Columns(arg1:string,arg2:string,arg3:string,arg4:string):Promise
 
 export function Databases(arg1:string):Promise<Array<string>>;
 
+export function Diagram(arg1:string,arg2:string,arg3:string):Promise<service.Diagram>;
+
 export function Index(arg1:string,arg2:string):Promise<service.SchemaIndex>;
 
 export function Indexes(arg1:string,arg2:string,arg3:string,arg4:string):Promise<Array<driver.IndexInfo>>;
