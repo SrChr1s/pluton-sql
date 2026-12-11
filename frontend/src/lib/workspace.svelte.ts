@@ -1,5 +1,7 @@
+import { setProfileLookup, confirmSql } from './writeguard'
 import { api, errMsg, type Profile, type Routine, type QueryResult, type Workspace as WorkspaceInfo } from './api'
 import { TableState, type TableLocation } from './table.svelte'
+import { DiagramState } from './diagram.svelte'
 import { quoteIdent } from './sql'
 import type { SchemaIndex } from './sqlcomplete'
 import { ui } from './ui.svelte'
@@ -27,7 +29,10 @@ export type QueryTab = {
 /** Pestaña con los datos de una tabla, editables. */
 export type DataTab = { kind: 'table'; id: string; title: string; database: string; state: TableState }
 
-export type Tab = QueryTab | DataTab
+/** Pestaña con el diagrama entidad-relación de un esquema. */
+export type DiagramTab = { kind: 'diagram'; id: string; title: string; database: string; state: DiagramState }
+
+export type Tab = QueryTab | DataTab | DiagramTab
 
 const STORE = 'pluton.tabs.'
 const WS_KEY = 'pluton.workspace'
@@ -104,6 +109,12 @@ class Workspace {
     return t?.kind === 'table' ? t : null
   }
 
+  /** La pestaña actual si es un diagrama (si no, null). */
+  get diagramTab(): DiagramTab | null {
+    const t = this.tab
+    return t?.kind === 'diagram' ? t : null
+  }
+
   async loadProfiles() {
     this.profiles = await api.listConnections()
   }
@@ -133,7 +144,7 @@ class Workspace {
     this.lastActive[this.workspaceId] = this.active?.id ?? ''
     this.saveWorkspaceId(id)
     const target = this.visibleProfiles.find((p) => p.id === this.lastActive[id])
-    if (target) this.connect(target)
+    if (target) void this.connect(target).then((ok) => { if (!ok) this.active = null }) // sin conexión no se queda la de otro workspace
     else this.active = null
   }
 
@@ -237,14 +248,30 @@ class Workspace {
     this.resetTabDatabases(p.id, database)
   }
 
-  connect(p: Profile) {
+  /** Id de la conexión que se está comprobando (vacío = ninguna). Solo se comprueba una a la vez. */
+  connecting = $state('')
+
+  /**
+   * Activa una conexión solo si el servidor responde: abre el pool (con Ping) antes de cambiar nada.
+   * Si falla muestra el motivo y deja la conexión activa y las pestañas como estaban. Devuelve si se conectó.
+   */
+  async connect(p: Profile): Promise<boolean> {
+    if (this.connecting) return false
+    this.connecting = p.id
+    try {
+      this.dbLists[p.id] = await api.databases(p.id) // siempre: la lista cacheada puede ser de una sesión que ya no conecta
+    } catch (e) {
+      ui.toast(`No se pudo conectar a «${p.name}»: ${errMsg(e)}`, 'err')
+      return false
+    } finally {
+      this.connecting = ''
+    }
     // Conectar a una conexión de otro workspace lleva a ese workspace (recordando dónde estábamos).
     if (this.workspaceId && p.workspace !== this.workspaceId) {
       this.lastActive[this.workspaceId] = this.active?.id ?? ''
       this.saveWorkspaceId(p.workspace || '')
     }
     this.active = p
-    if (!this.dbLists[p.id]) void this.loadDatabases(p)
     if (p.driver !== 'sqlite' && p.database) this.openDbs[`${p.id}|${p.database}`] = true
     this.recentIds = [p.id, ...this.recentIds.filter((id) => id !== p.id)].slice(0, RECENT_MAX)
     try { localStorage.setItem(RECENT, JSON.stringify(this.recentIds)) } catch { /* no crítico */ }
@@ -254,6 +281,7 @@ class Workspace {
       if (!saved) this.newTab() // primera vez con esta conexión; si se cerraron todas, se respeta
       this.currentTab[p.id] = this.tabsByProfile[p.id][0]?.id ?? ''
     }
+    return true
   }
 
   /** Cierra los pools de la conexión activa. Sus pestañas se conservan para cuando se vuelva a conectar. */
@@ -358,6 +386,8 @@ class Workspace {
     if (!q.trim()) return
     // Se ejecuta en la base seleccionada; si es otra que la de la pestaña, la pestaña pasa a quedar vinculada a ella.
     const db = this.treeDb || t.database
+    if (!(await confirmSql(p.id, db, q))) return
+    if (t.running) return // otra ejecución arrancó mientras se confirmaba
     if (db !== t.database) void this.ensureIndex(db)
     t.database = db
     t.bound = true
@@ -452,6 +482,21 @@ class Workspace {
     tab.state.load()
   }
 
+  /** Abre el diagrama entidad-relación de un esquema (reutiliza la pestaña si ya está abierta). */
+  openDiagram(database: string, schema: string) {
+    const p = this.active
+    if (!p) return
+    const open = this.tabs.find((t): t is DiagramTab => t.kind === 'diagram' && t.state.loc.database === database && t.state.loc.schema === schema)
+    if (open) {
+      this.select(open.id)
+      return
+    }
+    this.markDbOpen(database)
+    const state = new DiagramState({ profile: p.id, database, schema })
+    const tab = this.add<DiagramTab>({ kind: 'diagram', id: crypto.randomUUID(), title: schema ? `Diagrama · ${schema}` : 'Diagrama', database, state })
+    void tab.state.load()
+  }
+
   private indexKey(database: string) { return `${this.active?.id}|${database}` }
 
   /** El índice ya cargado de esa base de datos (null si aún no está). Es una lectura pura. */
@@ -491,6 +536,9 @@ class Workspace {
     )
     tab?.state.clearPending() // sus cambios pendientes ya no encajan con la nueva estructura
     this.invalidateIndex()
+    for (const t of this.tabs) { // los diagramas abiertos de ese esquema ya no reflejan la estructura
+      if (t.kind === 'diagram' && t.state.loc.database === loc.database && t.state.loc.schema === loc.schema) void t.state.load()
+    }
     if (op.kind === 'create_table') {
       this.schemaVersion++
       this.openTable(loc.database, loc.schema, loc.table, 'structure')
@@ -570,3 +618,4 @@ class Workspace {
 }
 
 export const ws = new Workspace()
+setProfileLookup((id) => ws.profiles.find((p) => p.id === id))

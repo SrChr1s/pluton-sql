@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
   import Icon from './Icon.svelte'
   import JsonNode from './JsonNode.svelte'
   import { parseJson } from '../lib/json'
@@ -23,7 +24,7 @@
 
 <div class="overlay" role="presentation" onclick={onclose}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jv-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" use:modal role="dialog" aria-modal="true" aria-labelledby="jv-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3 id="jv-title">{view.title}</h3>
     {#if value === undefined}
       <p class="err" role="alert">El contenido no es un JSON válido.</p>
@@ -60,7 +61,7 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 20; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 18px 20px; width: 760px; max-width: 94vw; max-height: 92vh; display: flex; flex-direction: column; min-height: 0; }
   h3 { margin: 0 0 8px; font-size: 15px; }
   .err { margin: 0 0 8px; color: var(--danger); }

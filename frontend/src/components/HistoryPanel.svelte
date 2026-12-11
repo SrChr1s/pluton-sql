@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rows, affected } from '../lib/plural'
   import Icon from './Icon.svelte'
   import { api, errMsg, type HistoryEntry, type SavedQuery } from '../lib/api'
   import { ws } from '../lib/workspace.svelte'
@@ -105,7 +106,7 @@
             <span>{ago(e.at)}</span>
             <span>{e.durationMs} ms</span>
             {#if e.error}<span class="bad" title={e.error}>error</span>
-            {:else}<span>{e.rows} {e.isQuery ? 'fila(s)' : 'afectada(s)'}</span>{/if}
+            {:else}<span>{e.isQuery ? rows(e.rows) : affected(e.rows)}</span>{/if}
             {#if e.count > 1}<span class="x">×{e.count}</span>{/if}
             <span class="acts">
               <button class="ghost icon" title="Copiar SQL" aria-label="Copiar SQL" onclick={(ev) => { ev.stopPropagation(); copy(e.sql) }}><Icon name="copy" size={12} /></button>
@@ -154,7 +155,7 @@
   .item.fail { box-shadow: inset 3px 0 var(--danger); }
   pre { margin: 0; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 4.4em; overflow: hidden; }
   .name { font-weight: 600; margin-bottom: 2px; display: flex; align-items: center; gap: 6px; }
-  .drv { font: 600 9.5px var(--mono); text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border-radius: 3px; padding: 0 5px; }
+  .drv { font: 600 var(--fs-xs) var(--mono); text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border-radius: 3px; padding: 0 5px; }
   .meta { display: flex; align-items: center; gap: 10px; margin-top: 3px; color: var(--muted); font-size: 11.5px; min-height: 22px; }
   .bad { color: var(--danger); font-weight: 600; }
   .x { color: var(--accent); font-weight: 600; }

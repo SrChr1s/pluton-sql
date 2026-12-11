@@ -37,6 +37,7 @@ export type ImportRequest = service.ImportRequest
 export type ImportResult = service.ImportResult
 export type CsvPreview = transfer.Preview
 export type ForeignKey = driver.ForeignKeyInfo
+export type Diagram = service.Diagram
 export type ScriptObject = service.ScriptObject
 export type ScriptOptions = service.ScriptOptions
 export type ScriptRequest = service.ScriptRequest
@@ -46,7 +47,7 @@ export type ObjectScriptRequest = service.ObjectScriptRequest
 export type ScriptProgress = { id: string; phase: 'schema' | 'data'; object: string; done: number; total: number; rows: number }
 
 export const emptyProfile = (): Profile =>
-  ({ id: '', name: '', driver: 'postgres', host: 'localhost', port: 0, user: '', database: '', filePath: '', sslMode: '', tlsMinVersion: '', color: '', workspace: '' }) as Profile
+  ({ id: '', name: '', driver: 'postgres', host: 'localhost', port: 0, user: '', database: '', filePath: '', sslMode: '', tlsMinVersion: '', color: '', env: '', confirmWrites: false, workspace: '' }) as Profile
 
 // Go serializa un slice nil como null: las listas se normalizan a [] en un solo punto.
 const list = <A extends unknown[], T>(fn: (...a: A) => Promise<T[] | null>) =>
@@ -73,6 +74,7 @@ export const api = {
   routines: list(Schema.Routines),
   routineDefinition: Schema.RoutineDefinition,
   columns: list(Schema.Columns),
+  diagram: Schema.Diagram,
   indexes: list(Schema.Indexes),
   execute: Query.Execute,
   cancel: Query.Cancel,

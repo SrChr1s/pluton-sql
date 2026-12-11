@@ -3,6 +3,9 @@
   import { ws } from '../lib/workspace.svelte'
   import { ui } from '../lib/ui.svelte'
   import ConnMenu from './ConnMenu.svelte'
+  import EnvBadge from './EnvBadge.svelte'
+  import { describeConn } from '../lib/env'
+  import { rows, affected, changes } from '../lib/plural'
 
   const q = $derived(ws.queryTab)
   const r = $derived(q?.result)
@@ -23,11 +26,12 @@
 </script>
 
 <footer>
-  <div class="left" style:box-shadow={ws.active?.color ? `inset 3px 0 ${ws.active.color}` : undefined}>
+  <div class="left" class:tinted={!!ws.active?.color} style:--conn={ws.active?.color || undefined}>
     {#if ws.active}
-      <button class="conn" aria-haspopup="menu" aria-expanded={menuOpen} title="Opciones de la conexión" onpointerdown={(e) => e.stopPropagation()} onclick={() => (menuOpen = !menuOpen)} oncontextmenu={(e) => { e.preventDefault(); menuOpen = true }}>
+      <button class="conn" aria-haspopup="menu" aria-expanded={menuOpen} title="Opciones de la conexión" aria-label="Conexión {describeConn(ws.active)}. Opciones" onpointerdown={(e) => e.stopPropagation()} onclick={() => (menuOpen = !menuOpen)} oncontextmenu={(e) => { e.preventDefault(); menuOpen = true }}>
         <Icon name="link" size={14} />
         <span class="name" title="{ws.active.name}{dbName ? ` — ${dbName}` : ''}{tableName ? ` › ${tableName}` : ''}">{hostName}</span>
+        <EnvBadge env={ws.active.env} />
         <span class="grow"></span>
         <span class="drv">{ws.active.driver}</span>
       </button>
@@ -38,11 +42,11 @@
   </div>
   <div class="right">
     {#if dt}
-      <span>{dt.page ? `${dt.page.rows.length} fila(s)${dt.total !== null ? ` de ${dt.total}` : dt.page.hasMore ? '+' : ''}` : ''}{dt.pending ? ` · ${dt.pending} cambio(s) pendiente(s)` : ''}</span>
+      <span>{dt.page ? `${rows(dt.page.rows.length)}${dt.total !== null ? ` de ${dt.total.toLocaleString('es')}` : dt.page.hasMore ? '+' : ''}` : ''}{dt.pending ? ` · ${changes(dt.pending)} pendiente${dt.pending === 1 ? '' : 's'}` : ''}</span>
     {:else if q?.running}
       <span>Ejecutando…</span>
     {:else if r}
-      <span>{r.isQuery ? `${r.rows.length} fila(s)${r.truncated ? ' (truncado)' : ''}` : `${r.rowsAffected} afectada(s)`} · {r.durationMs} ms</span>
+      <span>{r.isQuery ? `${rows(r.rows.length)}${r.truncated ? ' (truncado)' : ''}` : affected(r.rowsAffected)} · {r.durationMs} ms</span>
     {:else if q}
       <span>Sin datos</span>
     {/if}
@@ -61,10 +65,13 @@
   .left, .right { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 12px; font-size: 12px; color: var(--muted); min-width: 0; white-space: nowrap; }
   .left { background: var(--surface); color: var(--text); font-weight: 500; position: relative; padding: 0; }
   .conn { display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 0 12px; border: none; border-radius: 0; background: transparent; color: inherit; font: inherit; }
+  .left.tinted { background: color-mix(in srgb, var(--conn) 16%, var(--surface)); }
   .conn:hover { background: var(--hover); }
   .left > :global(.menu) { left: 8px; }
   .right { background: var(--surface); border-left: 1px solid var(--border); }
   .name { overflow: hidden; text-overflow: ellipsis; }
+  /* Sin conexión no hay botón que aporte el margen (.left no lleva padding): hace falta uno propio, y mayor para librar la esquina redondeada de la ventana. */
+  .left > .name { padding: 0 16px; }
   .grow { flex: 1; }
   .drv { font-weight: 500; color: var(--accent); }
   .ver { color: var(--accent); font-variant-numeric: tabular-nums; }

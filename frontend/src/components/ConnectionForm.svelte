@@ -3,6 +3,7 @@
   import { api, emptyProfile, errMsg, type Profile } from '../lib/api'
   import Icon from './Icon.svelte'
   import { ws } from '../lib/workspace.svelte'
+  import { COLORS, ENVS } from '../lib/env'
 
   let { profile, cloneOf = '', onsaved, oncancel, onclone }: {
     profile: Profile | null
@@ -22,7 +23,6 @@
   let drivers = $state<string[]>([])
   let status = $state<{ ok: boolean; msg: string } | null>(null)
   let busy = $state(false)
-  const COLORS = ['', '#ff6b6b', '#ff9f43', '#f7c948', '#2ed8a3', '#38bdf8', '#a06bff', '#ff6bd5']
   const isSqlite = $derived(p.driver === 'sqlite')
 
   api.drivers().then((d) => (drivers = d))
@@ -82,12 +82,23 @@
       <div class="colors" role="radiogroup" aria-label="Color de la conexión">
         <span class="lbl">Color</span>
         <div class="sw">
-          {#each COLORS as c}
-            <button type="button" role="radio" aria-checked={p.color === c} aria-label={c || 'Sin color'} title={c || 'Sin color'}
-                    class="dot" class:on={p.color === c} class:none={!c} style:background={c || 'transparent'} onclick={() => (p.color = c)}></button>
+          {#each COLORS as c (c.value)}
+            <button type="button" role="radio" aria-checked={p.color === c.value} aria-label={c.name} title={c.name}
+                    class="dot" class:on={p.color === c.value} class:none={!c.value} style:background={c.value || 'transparent'} onclick={() => (p.color = c.value)}></button>
           {/each}
         </div>
       </div>
+    </div>
+    <div class="row">
+      <label>Entorno
+        <select bind:value={p.env} onchange={() => { if (p.env === 'prod') p.confirmWrites = true }}>
+          {#each ENVS as e (e.value)}<option value={e.value}>{e.label}</option>{/each}
+        </select>
+      </label>
+      <label class="check" title="Antes de ejecutar una consulta que modifica datos o estructura, aplicar cambios de la rejilla, importar o cambiar el esquema, se pide confirmar y se nombra esta conexión.">
+        <input type="checkbox" bind:checked={p.confirmWrites} />
+        <span>Pedir confirmación antes de escribir</span>
+      </label>
     </div>
     {#if ws.workspaces.length}
       <label>Workspace
@@ -178,6 +189,8 @@
   label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); flex: 1; }
   .box { background: var(--bg); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
   .row { display: flex; gap: 10px; }
+  label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); align-self: flex-end; min-height: 32px; }
+  label.check input { width: auto; flex: none; }
   .colors { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
   .sw { display: flex; align-items: center; gap: 6px; height: 100%; }
   .dot { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid transparent; }

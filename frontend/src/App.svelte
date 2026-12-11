@@ -7,6 +7,7 @@
   import QueryEditor from './components/QueryEditor.svelte'
   import ResultGrid from './components/ResultGrid.svelte'
   import TableView from './components/TableView.svelte'
+  import DiagramView from './components/DiagramView.svelte'
   import ConnectionForm from './components/ConnectionForm.svelte'
   import ConfirmDialog from './components/ConfirmDialog.svelte'
   import SchemaChangeDialog from './components/SchemaChangeDialog.svelte'
@@ -75,11 +76,12 @@
     if (ui.connForm) return
     if (mod && k === 't') { e.preventDefault(); ws.newTab() }
     else if (mod && k === 'w') { e.preventDefault(); if (ws.tab) void ws.close(ws.tab.id) }
+    else if (mod && e.shiftKey && k === 'a') { e.preventDefault(); ui.tabList = !ui.tabList }
     else if (mod && k === 'b') { e.preventDefault(); sidebarOpen = !sidebarOpen }
     else if (mod && (e.key === 'PageDown' || (e.key === 'Tab' && !e.shiftKey))) { e.preventDefault(); ws.step(1) }
     else if (mod && (e.key === 'PageUp' || (e.key === 'Tab' && e.shiftKey))) { e.preventDefault(); ws.step(-1) }
     else if (e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); ws.selectNth(Number(e.key) - 1) }
-    else if (e.key === 'F5') { e.preventDefault(); if (ws.dataTab) ws.dataTab.state.reload(); else ws.run() }
+    else if (e.key === 'F5') { e.preventDefault(); if (ws.dataTab) ws.dataTab.state.reload(); else if (ws.diagramTab) void ws.diagramTab.state.load(); else ws.run() }
     else if (mod && k === 's') { e.preventDefault(); if (ws.dataTab) void ws.dataTab.state.apply(); else void ws.saveFile(ws.queryTab, e.shiftKey) }
     else if (mod && k === 'o') { e.preventDefault(); if (ws.active) void ws.openFile() }
     else if (mod && k === 'h') { e.preventDefault(); if (ws.active) { sidebarOpen = true; panel = shownPanel === 'history' ? 'entities' : 'history' } }
@@ -103,7 +105,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="app" style:grid-template-columns="48px {sidebarOpen ? sidebarW : 0}px 1fr" style:grid-template-rows="{customBar ? 32 : 0}px 1fr 28px">
+<div class="app" style:grid-template-columns="48px {sidebarOpen ? `max(200px, min(${sidebarW}px, 100vw - 528px))` : '0px'} 1fr" style:grid-template-rows="{customBar ? 32 : 0}px 1fr 28px">
   {#if customBar}<div class="titlebar"><TitleBar /></div>{/if}
   <div class="rail"><Rail panel={shownPanel} onselect={(p) => { panel = p; sidebarOpen = true }} /></div>
   {#if sidebarOpen}
@@ -122,7 +124,7 @@
           onsaved={async (p, connect) => {
             ui.connForm = null
             await ws.loadProfiles()
-            if (connect) { ws.connect(p); panel = 'entities' }
+            if (connect) { if (await ws.connect(p)) panel = 'entities' }
             else if (ws.active?.id === p.id) ws.active = ws.profiles.find((x) => x.id === p.id) ?? null // datos nuevos; se reconecta al usarla
           }} />
       {/key}
@@ -161,6 +163,8 @@
         </div>
       {:else if ws.dataTab}
         {#key ws.dataTab.id}<TableView tab={ws.dataTab} />{/key}
+      {:else if ws.diagramTab}
+        {#key ws.diagramTab.id}<DiagramView tab={ws.diagramTab} />{/key}
       {/if}
     {:else}
       <Welcome hasConnections={ws.profiles.length > 0} onnew={() => (ui.connForm = { profile: null })} />

@@ -177,7 +177,7 @@
   .rowacts { width: 1%; text-align: right; padding: 2px 6px; }
   .rowacts button { opacity: 0; padding: 3px; }
   tr:hover .rowacts button, .rowacts button:focus-visible { opacity: 1; }
-  .tag { display: inline-flex; align-items: center; gap: 3px; font: 600 10px var(--mono); background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 1px 6px; margin-right: 4px; }
+  .tag { display: inline-flex; align-items: center; gap: 3px; font: 600 var(--fs-xs) var(--mono); background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 1px 6px; margin-right: 4px; }
   .tag.pk { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
   .link { background: none; border: none; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .link:hover:not(:disabled) { background: none; filter: brightness(1.15); }

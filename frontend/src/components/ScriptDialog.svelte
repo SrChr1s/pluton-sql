@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
+  import { rows as fmtRows, objects as fmtObjects } from '../lib/plural'
   import { onMount, untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import { api, errMsg, type ScriptObject, type ScriptProgress, type ScriptRequest, type ScriptResult } from '../lib/api'
@@ -101,7 +103,7 @@
 
 <div class="overlay" role="presentation" onclick={() => phase !== 'running' && oncancel()}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sc-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" use:modal role="dialog" aria-modal="true" aria-labelledby="sc-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3 id="sc-title">Generar scripts{source.database ? ` de ${source.database}` : ''}</h3>
 
     {#if phase === 'form'}
@@ -137,7 +139,7 @@
                   <p class="empty">{q ? 'Sin coincidencias' : 'La base no tiene objetos.'}</p>
                 {/each}
               </div>
-              <p class="count">{chosen.length} objeto(s) seleccionado(s){mode === 'data' ? ' · en modo "solo datos" solo se usan las tablas' : ''}</p>
+              <p class="count">{chosen.length === 1 ? '1 objeto seleccionado' : `${chosen.length} objetos seleccionados`}{mode === 'data' ? ' · en modo "solo datos" solo se usan las tablas' : ''}</p>
             {/if}
           {/if}
         </fieldset>
@@ -171,16 +173,16 @@
       </form>
     {:else if phase === 'running'}
       <p class="run"><span class="orbit"></span>
-        {#if progress}{progress.phase === 'data' ? 'Datos' : 'Esquema'} · <span class="mono">{progress.object}</span> ({progress.done}/{progress.total}){#if progress.rows} · {progress.rows.toLocaleString()} fila(s){/if}
+        {#if progress}{progress.phase === 'data' ? 'Datos' : 'Esquema'} · <span class="mono">{progress.object}</span> ({progress.done}/{progress.total}){#if progress.rows} · {fmtRows(progress.rows)}{/if}
         {:else}Generando…{/if}
       </p>
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><span style:width="{pct}%"></span></div>
       <div class="actions"><button onclick={cancelJob}>Cancelar</button></div>
     {:else if result}
-      <p class="ok"><Icon name="check" size={14} /> {result.objects} objeto(s) · {result.rows.toLocaleString()} fila(s) · {size(result.bytes)} · {(result.durationMs / 1000).toFixed(1)} s</p>
+      <p class="ok"><Icon name="check" size={14} /> {fmtObjects(result.objects)} · {fmtRows(result.rows)} · {size(result.bytes)} · {(result.durationMs / 1000).toFixed(1)} s</p>
       <p class="path">{result.path}</p>
       {#if result.errors?.length}
-        <p class="err">{result.errors.length} objeto(s) no se pudieron escribir (el script lleva un comentario "-- ERROR" en su lugar):</p>
+        <p class="err">{result.errors.length === 1 ? '1 objeto no se pudo escribir' : `${result.errors.length} objetos no se pudieron escribir`} (el script lleva un comentario "-- ERROR" en su lugar):</p>
         <ul class="errs">{#each result.errors as e}<li>{e}</li>{/each}</ul>
       {/if}
       <div class="actions"><button class="primary" onclick={oncancel}>Cerrar</button></div>
@@ -189,7 +191,7 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 20; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 18px 20px; width: 560px; max-width: 94vw; max-height: 92vh; overflow: auto; }
   h3 { margin: 0 0 10px; font-size: 15px; }
   form { display: flex; flex-direction: column; gap: 10px; }

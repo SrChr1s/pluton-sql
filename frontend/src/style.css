@@ -4,6 +4,11 @@
   --text: #e8e5f2; --muted: #8f8ba6; --accent: #a99bff; --accent-fg: #120d2b;
   --accent-soft: #a99bff24; --danger: #ff7b8f; --ok: #62d6a0; --warn: #f0b274;
   --hover: #ffffff10; --shadow: 0 8px 30px #000000a6;
+  /* Borde de campos de formulario: 3:1 contra el fondo (WCAG 1.4.11); --border queda para separadores decorativos. */
+  --field-border: #685e97;
+  --scrim: #0008;
+  /* Tamaño mínimo de texto (etiquetas, insignias, metadatos). */
+  --fs-xs: 11px;
   --mono: ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --radius: 6px;
@@ -12,16 +17,21 @@
 }
 :root[data-theme="light"] {
   --bg: #f3f1fa; --surface: #ffffff; --surface-2: #ebe8f5; --border: #d9d5e8;
-  --text: #1d1a2b; --muted: #6b6783; --accent: #6a4df0; --accent-fg: #ffffff;
-  --accent-soft: #6a4df01a; --danger: #d1384f; --ok: #1d9a68; --warn: #a8620b;
+  /* Colores de texto y estado a ≥4.5:1 sobre --bg, --surface y --surface-2. */
+  --text: #1d1a2b; --muted: #6a6682; --accent: #684bf0; --accent-fg: #ffffff;
+  --accent-soft: #684bf01a; --danger: #c52d44; --ok: #177851; --warn: #9a5a0a;
   --hover: #0000000d; --shadow: 0 8px 30px #1d1a2b33;
+  --field-border: #8a7eb8;
+  --scrim: #0008;
   color-scheme: light;
 }
 
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); overflow: hidden; -webkit-font-smoothing: antialiased; }
-button, input, select, textarea { font: inherit; color: inherit; }
+button, /* El texto de ayuda de los campos también cumple el contraste mínimo: el gris por defecto del navegador queda en 4,4:1. */
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 button {
@@ -39,7 +49,7 @@ button.ghost:hover:not(:disabled) { background: var(--hover); }
 button.icon { padding: 4px; border-radius: 5px; }
 
 input, select, textarea {
-  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg); border: 1px solid var(--field-border); border-radius: var(--radius);
   padding: 5px 8px; width: 100%;
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

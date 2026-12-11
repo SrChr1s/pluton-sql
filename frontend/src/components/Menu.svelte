@@ -10,6 +10,8 @@
     checked?: boolean
     color?: string
     disabled?: boolean
+    /** Acción destructiva: se pinta con el color de peligro. */
+    danger?: boolean
     /** Línea separadora (el resto de campos se ignora). */
     sep?: boolean
   }
@@ -34,7 +36,7 @@
   {#each items as it, i}
     {#if it.sep}<hr />{:else}
     <div class="wrap" onmouseenter={() => it.sub && (openSub = i)} onmouseleave={() => it.sub && openSub === i && (openSub = -1)} role="presentation">
-      <button role="menuitem" disabled={it.disabled} aria-haspopup={it.sub ? 'menu' : undefined} aria-expanded={it.sub ? openSub === i : undefined} onclick={() => pick(it)}>
+      <button role="menuitem" class:danger={it.danger} disabled={it.disabled} aria-haspopup={it.sub ? 'menu' : undefined} aria-expanded={it.sub ? openSub === i : undefined} onclick={() => pick(it)}>
         <span class="ic">{#if it.color}<span class="dot" style:background={it.color}></span>{:else if it.icon}<Icon name={it.icon} size={15} />{/if}</span>
         <span class="lbl">{it.label}</span>
         {#if it.checked}<Icon name="check" size={13} />{/if}
@@ -66,6 +68,7 @@
   hr { border: none; border-top: 1px solid var(--border); margin: 5px 4px; }
   .menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: none; background: transparent; border-radius: 5px; text-align: left; color: var(--text); }
   .menu button:hover:not(:disabled) { background: var(--hover); }
+  .menu button.danger, .menu button.danger .ic { color: var(--danger); }
   .ic { width: 16px; display: inline-grid; place-items: center; color: var(--muted); }
   .dot { width: 10px; height: 10px; border-radius: 50%; }
   .lbl { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

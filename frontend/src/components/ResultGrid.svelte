@@ -3,6 +3,8 @@
   import { RowWindow, columnWidths } from '../lib/virtual.svelte'
   import { parseJson, rowToJson } from '../lib/json'
   import { ui } from '../lib/ui.svelte'
+  import { isNumericColumn } from '../lib/grid'
+  import { affected } from '../lib/plural'
   import type { QueryResult } from '../lib/api'
   let { result, error, running }: { result: QueryResult | null; error: string; running: boolean } = $props()
 
@@ -11,6 +13,7 @@
   const rng = $derived(win.range(result?.rows.length ?? 0))
   $effect(() => { result; win.reset() })
   const widths = $derived(result?.isQuery ? columnWidths(result.columns, result.rows) : [])
+  const numeric = $derived(result?.isQuery ? result.columns.map((_, i) => isNumericColumn(result.rows.map((r) => r[i]))) : [])
   // Doble clic: en el número de fila abre la fila completa como JSON; en una celda con JSON, esa celda.
   function onDbl(e: MouseEvent) {
     const td = (e.target as Element).closest('td') as HTMLTableCellElement | null
@@ -27,6 +30,7 @@
     ['Ejecutar', [['Ctrl', 'Enter'], ['F5']]],
     ['Autocompletar', [['Ctrl', 'Espacio']]],
     ['Nueva pestaña', [['Ctrl', 'T']]],
+    ['Buscar pestaña', [['Ctrl', 'Shift', 'A']]],
     ['Cerrar pestaña', [['Ctrl', 'W']]],
     ['Abrir script', [['Ctrl', 'O']]],
     ['Guardar script', [['Ctrl', 'S']]],
@@ -49,21 +53,21 @@
       {/each}
     </div>
   {:else if !result.isQuery}
-    <div class="msg ok">Consulta ejecutada — {result.rowsAffected} fila(s) afectada(s) en {result.durationMs} ms</div>
+    <div class="msg ok">Consulta ejecutada — {affected(result.rowsAffected)} en {result.durationMs} ms</div>
   {:else if result.rows.length === 0}
-    <div class="msg hint"><Icon name="orbit" size={20} /><span>Espacio vacío: la consulta no devolvió filas ({result.columns.length} columna(s)).</span></div>
+    <div class="msg hint"><Icon name="orbit" size={20} /><span>Espacio vacío: la consulta no devolvió filas ({result.columns.length} {result.columns.length === 1 ? 'columna' : 'columnas'}).</span></div>
   {:else}
     <div class="scroll" use:win.attach>
       <table style:width="{widths.reduce((a, b) => a + b, 72)}px">
         <colgroup><col style:width="72px" />{#each widths as w}<col style:width="{w}px" />{/each}</colgroup>
-        <thead><tr><th class="n">#</th>{#each result.columns as c}<th title={c}>{c}</th>{/each}</tr></thead>
+        <thead><tr><th class="n">#</th>{#each result.columns as c, i}<th class:num={numeric[i]} title={c}>{c}</th>{/each}</tr></thead>
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <tbody ondblclick={onDbl} title="Doble clic en el número de fila para ver la fila como JSON">
           {#if rng.before > 0}<tr class="pad" aria-hidden="true" style:height="{rng.before}px"><td colspan={result.columns.length + 1}></td></tr>{/if}
           {#each { length: rng.end - rng.start } as _, k (rng.start + k)}
             {@const i = rng.start + k}
             {@const row = result.rows[i]}
-            <tr data-row={i}><td class="n">{i + 1}</td>
+            <tr data-row={i} class:alt={i % 2 === 1}><td class="n">{i + 1}</td>
               {#each row as v}
                 {@const s = show(v)}
                 <td class:null={s === null} class:num={isNum(v)} title={s ?? 'NULL'}>{s ?? 'NULL'}</td>
@@ -86,11 +90,12 @@
   .kcombos { display: flex; flex-direction: column; gap: 4px; }
   .kcombo { display: flex; gap: 4px; }
   .scroll { flex: 1; overflow: auto; min-height: 0; }
-  table { border-collapse: separate; border-spacing: 0; font: 12px var(--mono); min-width: 100%; table-layout: fixed; }
+  table { border-collapse: separate; border-spacing: 0; font: 12px var(--mono); table-layout: fixed; }
   th { position: sticky; top: 0; z-index: 2; background: var(--surface); text-align: left; font: 600 11.5px var(--sans); color: var(--muted); border-bottom-color: var(--muted); }
   th, td { padding: 2px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
   tr.pad td { padding: 0; border: none; }
-  tbody tr:hover td { background: var(--accent-soft); }
+  tr.alt td:not(.n) { background: color-mix(in srgb, var(--text) 3.5%, transparent); }
+  tbody tr:hover td:not(.n) { background: var(--accent-soft); }
   .n { position: sticky; left: 0; z-index: 1; background: var(--surface); color: var(--muted); text-align: right; width: 1%; font-family: var(--mono); }
   th.n { z-index: 3; }
   .num { text-align: right; }

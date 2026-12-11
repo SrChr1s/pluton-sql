@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
+  import { rows as fmtRows } from '../lib/plural'
   import Icon from './Icon.svelte'
   import { api, errMsg, type ExportRequest, type ExportResult } from '../lib/api'
   import { ui, type ExportSource } from '../lib/ui.svelte'
@@ -46,7 +48,7 @@
       try { result = await api.exportRun(jobId, req) } finally { off() }
       if (result.cancelled) { phase = 'form'; ui.toast('Exportación cancelada'); return }
       phase = 'done'
-      ui.toast(`Exportadas ${result.rows} fila(s) a ${result.path}`)
+      ui.toast(`Exportadas ${fmtRows(result.rows)} a ${result.path}`)
     } catch (e) {
       error = errMsg(e)
       phase = 'form'
@@ -60,7 +62,7 @@
 
 <div class="overlay" role="presentation" onclick={() => phase !== 'running' && oncancel()}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ex-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" use:modal role="dialog" aria-modal="true" aria-labelledby="ex-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3 id="ex-title">Exportar {source.kind === 'table' ? `la tabla ${source.table}` : 'el resultado'}</h3>
 
     {#if phase === 'form'}
@@ -73,8 +75,8 @@
 
         <fieldset>
           <legend>Formato</legend>
-          {#each formats as [f, label, hint]}
-            <label class="radio"><input type="radio" bind:group={format} value={f} /><span><b>{label}</b> <small>{hint}</small></span></label>
+          {#each formats as [f, label, hint], i}
+            <label class="radio"><input type="radio" bind:group={format} value={f} data-autofocus={i === 0 ? '' : undefined} /><span><b>{label}</b> <small>{hint}</small></span></label>
           {/each}
         </fieldset>
 
@@ -99,10 +101,10 @@
         </div>
       </form>
     {:else if phase === 'running'}
-      <p class="run"><span class="orbit"></span> Exportando… {rows.toLocaleString()} fila(s)</p>
+      <p class="run"><span class="orbit"></span> Exportando… {fmtRows(rows)}</p>
       <div class="actions"><button onclick={cancelJob}>Cancelar exportación</button></div>
     {:else if result}
-      <p class="ok"><Icon name="check" size={14} /> {result.rows.toLocaleString()} fila(s) · {size(result.bytes)} · {(result.durationMs / 1000).toFixed(1)} s</p>
+      <p class="ok"><Icon name="check" size={14} /> {fmtRows(result.rows)} · {size(result.bytes)} · {(result.durationMs / 1000).toFixed(1)} s</p>
       <p class="path">{result.path}</p>
       <div class="actions"><button class="primary" onclick={oncancel}>Cerrar</button></div>
     {/if}
@@ -110,7 +112,7 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 20; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 18px 20px; width: 520px; max-width: 94vw; max-height: 92vh; overflow: auto; }
   h3 { margin: 0 0 10px; font-size: 15px; }
   form { display: flex; flex-direction: column; gap: 10px; }

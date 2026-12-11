@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
   import { ui } from '../lib/ui.svelte'
   let value = $state('')
   let input = $state<HTMLInputElement>()
@@ -12,7 +13,7 @@
 {#if ui.prompting}
   <div class="overlay" role="presentation" onclick={() => ui.answerPrompt(null)}>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pd-title" tabindex="-1" onclick={(e) => e.stopPropagation()}
+    <div class="modal" use:modal role="dialog" aria-modal="true" aria-labelledby="pd-title" tabindex="-1" onclick={(e) => e.stopPropagation()}
          onkeydown={(e) => e.key === 'Escape' && ui.answerPrompt(null)}>
       <h3 id="pd-title">{ui.prompting.title}</h3>
       <form onsubmit={(e) => { e.preventDefault(); submit() }}>
@@ -27,7 +28,7 @@
 {/if}
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 30; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; width: 400px; box-shadow: var(--shadow); }
   form { display: flex; flex-direction: column; gap: 10px; }
   h3 { margin: 0 0 10px; font-size: 15px; }

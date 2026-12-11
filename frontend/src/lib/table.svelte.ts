@@ -1,5 +1,7 @@
 import { api, errMsg, type Change, type PageRequest, type TablePage, type TableStructure } from './api'
 import { ui } from './ui.svelte'
+import { confirmWrite } from './writeguard'
+import { changes } from './plural'
 
 export type TableLocation = { profile: string; database: string; schema: string; table: string }
 
@@ -92,7 +94,7 @@ export class TableState {
     if (this.pending === 0) return true
     return ui.confirm({
       title: 'Hay cambios sin aplicar',
-      message: `Si ${action}, se perderán ${this.pending} cambio(s) pendiente(s).`,
+      message: `Si ${action}, se perderá${this.pending === 1 ? '' : 'n'} ${changes(this.pending)} pendiente${this.pending === 1 ? '' : 's'}.`,
       confirmLabel: 'Descartar cambios', danger: true,
     })
   }
@@ -249,6 +251,17 @@ export class TableState {
   /** Aplica todos los cambios en una transacción y recarga. Devuelve true si tuvo éxito. */
   async apply(): Promise<boolean> {
     if (this.pending === 0) return true
+    const ch = this.changes()
+    const n = (k: string) => ch.filter((c) => c.kind === k).length
+    const lines = [n('insert') && `${n('insert')} ${n('insert') === 1 ? 'inserción' : 'inserciones'}`, n('update') && `${n('update')} ${n('update') === 1 ? 'modificación' : 'modificaciones'}`, n('delete') && `${n('delete')} ${n('delete') === 1 ? 'borrado' : 'borrados'}`].filter(Boolean) as string[]
+    const go = await confirmWrite(this.loc.profile, {
+      action: `Aplicar ${changes(ch.length)} en ${this.loc.table}`,
+      database: this.loc.database,
+      lines,
+      destructive: n('delete') > 0,
+      confirmLabel: 'Aplicar',
+    })
+    if (!go) return false
     this.loading = true
     this.error = ''
     try {

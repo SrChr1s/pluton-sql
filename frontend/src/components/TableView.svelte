@@ -9,6 +9,8 @@
   import StructureView from './StructureView.svelte'
   import Menu, { type MenuItem } from './Menu.svelte'
   import { RowWindow, columnWidths } from '../lib/virtual.svelte'
+  import { isNumericColumn } from '../lib/grid'
+  import { changes } from '../lib/plural'
 
   let { tab }: { tab: DataTab } = $props()
   const t = $derived(tab.state)
@@ -31,6 +33,8 @@
   const shown = $derived(vcols.slice(cFrom, cTo))
   const tableW = $derived(widths.reduce((a, b) => a + b, 72))
   const rng = $derived(win.range(t.page?.rows.length ?? 0))
+  // Las cabeceras de columnas numéricas se alinean a la derecha, igual que sus celdas.
+  const numeric = $derived(new Set(vcols.filter((c) => isNumericColumn((t.page?.rows ?? []).map((r) => r[meta.get(c.name)!.idx]))).map((c) => c.name)))
   // Una página nueva (otra tabla, orden, filtro) empieza arriba.
   $effect(() => { t.page; win.reset() })
 
@@ -237,7 +241,7 @@
     <button class="mode" class:on={t.mode === 'data'} role="tab" aria-selected={t.mode === 'data'} onclick={() => t.setMode('data')}><Icon name="table" size={13} /> Datos</button>
     <button class="mode" class:on={t.mode === 'structure'} role="tab" aria-selected={t.mode === 'structure'} onclick={() => t.setMode('structure')}><Icon name="layers" size={13} /> Estructura</button>
     <span class="who">{t.loc.schema ? `${t.loc.schema}.` : ''}{t.loc.table}{t.page?.isView || t.structure?.isView ? ' · vista' : ''}</span>
-    {#if t.pending > 0 && t.mode === 'structure'}<span class="pend-note">{t.pending} cambio(s) sin aplicar en Datos</span>{/if}
+    {#if t.pending > 0 && t.mode === 'structure'}<span class="pend-note">{changes(t.pending)} sin aplicar en Datos</span>{/if}
   </div>
 
   {#if t.mode === 'structure'}
@@ -303,11 +307,11 @@
             <th class="n"></th>
             {#if cFrom > 0}<th class="cpad" colspan={cFrom}></th>{/if}
             {#each shown as c (c.name)}
-              <th oncontextmenu={(e) => columnMenu(e, c.name)} aria-sort={t.orderBy === c.name ? (t.desc ? 'descending' : 'ascending') : 'none'}>
-                <button class="hd" onclick={() => t.sortBy(c.name)} title={headerTitle(c)}>
+              <th class:right={numeric.has(c.name)} oncontextmenu={(e) => columnMenu(e, c.name)} aria-sort={t.orderBy === c.name ? (t.desc ? 'descending' : 'ascending') : 'none'}>
+                <button class="hd" class:sorted={t.orderBy === c.name} onclick={() => t.sortBy(c.name)} title={headerTitle(c)}>
                   {#if t.keyColumns.includes(c.name) && t.page.hasPk}<span class="pk"><Icon name="key" size={11} /></span>{/if}
                   <span class="cn">{c.name}</span><span class="ct">{c.type}</span>
-                  {#if t.orderBy === c.name}<Icon name={t.desc ? 'down' : 'up'} size={11} />{/if}
+                  {#if t.orderBy === c.name}<span class="sort" title={t.desc ? 'Orden descendente' : 'Orden ascendente'}><Icon name={t.desc ? 'down' : 'up'} size={13} /></span>{/if}
                 </button>
               </th>
             {/each}
@@ -336,7 +340,7 @@
           {#if rng.before > 0}<tr class="pad" aria-hidden="true" style:height="{rng.before}px"><td colspan={vcols.length + 1}></td></tr>{/if}
           {#each { length: rng.end - rng.start } as _, i (rng.start + i)}
             {@const r = rng.start + i}
-            <tr class:del={t.deleted[r]} data-row={r}>
+            <tr class:del={t.deleted[r]} class:alt={r % 2 === 1} data-row={r}>
               <td class="n">
                 <span class="num">{t.firstRow + r}</span>
                 {#if t.canEditRows}
@@ -412,12 +416,15 @@
 
   .grid { flex: 1; overflow: auto; min-height: 0; outline: none; position: relative; background: var(--bg); }
   .grid:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-soft); }
-  table { border-collapse: separate; border-spacing: 0; font: 12px var(--mono); min-width: 100%; table-layout: fixed; }
+  table { border-collapse: separate; border-spacing: 0; font: 12px var(--mono); table-layout: fixed; }
   table.busy { opacity: .55; }
   th { position: sticky; top: 0; z-index: 2; background: var(--surface); text-align: left; padding: 0; border-bottom: 1px solid var(--muted); border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
   .hd { width: 100%; justify-content: flex-start; gap: 5px; border: none; background: transparent; border-radius: 0; padding: 3px 10px; font: 600 11.5px var(--sans); color: var(--muted); white-space: nowrap; }
   .hd:hover { background: var(--hover) !important; color: var(--text); }
-  .ct { font: 10.5px var(--mono); opacity: .6; font-weight: 400; }
+  th.right .hd { justify-content: flex-end; }
+  .hd.sorted { color: var(--text); }
+  .sort { display: inline-flex; color: var(--accent); }
+  .ct { font: var(--fs-xs) var(--mono); opacity: .6; font-weight: 400; }
   .pk { color: var(--warn); display: inline-flex; }
   td { padding: 2px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; cursor: default; position: relative; height: 24px; }
   .cpad { padding: 0 !important; border: none !important; }
@@ -426,6 +433,8 @@
   td.bin { color: var(--muted); font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
   td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
   td.edited { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 var(--accent); }
+  /* Una fila sí y otra no, apenas: guía para seguir una fila ancha con la vista. */
+  tr.alt td:not(.n) { background: color-mix(in srgb, var(--text) 3.5%, transparent); }
   tbody tr:hover td:not(.edited):not(.n) { background: var(--accent-soft); }
   tr.del td:not(.n) { text-decoration: line-through; opacity: .55; background: color-mix(in srgb, var(--danger) 10%, transparent); }
   tr.draft td:not(.n) { background: color-mix(in srgb, var(--ok) 12%, transparent); }
@@ -439,7 +448,7 @@
 
   .ed { display: flex; align-items: center; position: absolute; inset: 0; background: var(--surface); }
   .ed input { height: 100%; border-radius: 0; border: 2px solid var(--accent); font: 12px var(--mono); padding: 0 52px 0 10px; box-shadow: none; }
-  .nullbtn { position: absolute; right: 3px; padding: 0 6px; font: 600 10px var(--mono); color: var(--muted); }
+  .nullbtn { position: absolute; right: 3px; padding: 0 6px; font: 600 var(--fs-xs) var(--mono); color: var(--muted); }
 
   .empty { padding: 28px; text-align: center; color: var(--muted); }
   .foot { display: flex; align-items: center; gap: 14px; padding: 4px 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; background: var(--surface-2); }

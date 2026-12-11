@@ -2,7 +2,7 @@ import type { Profile, ScriptObject, TableStructure } from './api'
 import type { TableLocation } from './table.svelte'
 
 /** Diálogos propios: los confirm()/alert() nativos no son fiables en el webview. */
-export type ConfirmOptions = { title: string; message?: string; confirmLabel?: string; danger?: boolean }
+export type ConfirmOptions = { title: string; message?: string; /** Texto técnico (p. ej. SQL) que se muestra aparte, en monoespaciado. */ detail?: string; confirmLabel?: string; danger?: boolean }
 
 /** Qué se exporta: el resultado de una consulta, o una tabla con su filtro y orden actuales. */
 export type ExportSource =
@@ -33,6 +33,8 @@ class UI {
   connForm = $state<{ profile: Profile | null; cloneOf?: string } | null>(null)
   exporting = $state<ExportSource | null>(null)
   importing = $state<ImportTarget | null>(null)
+  /** Selector buscable de pestañas abiertas (Ctrl+Shift+A). */
+  tabList = $state(false)
   scripting = $state<ScriptSource | null>(null)
   viewing = $state<CellView | null>(null)
   json = $state<JsonView | null>(null)

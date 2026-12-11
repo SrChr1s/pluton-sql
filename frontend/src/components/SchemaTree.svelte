@@ -32,7 +32,8 @@
   let loading = $state(true)
 
   $effect(() => { expanded = Object.values(nodes).some((n) => n.open) })
-  $effect(() => { count = Object.values(tables).reduce((n, l) => n + l.length, 0) })
+  // El contador sigue al filtro: con «cli» escrito cuenta las tablas que coinciden, no todas.
+  $effect(() => { count = Object.values(tables).reduce((n, l) => n + visible(l).length, 0) })
 
   /** Contrae todos los nodos del árbol. */
   export function collapseAll() {
@@ -137,6 +138,7 @@
   function schemaMenu(e: MouseEvent, s: string) {
     showMenu(e, [
       { label: 'Nueva tabla', icon: 'table', run: () => oncreate(db, s) },
+      { label: 'Ver diagrama', icon: 'diagram', run: () => ws.openDiagram(db, s) },
       { label: 'Generar scripts…', icon: 'file', run: () => (ui.scripting = { profile: profile.id, database: db, schema: s }) },
       { label: 'Recargar', icon: 'refresh', run: () => { void loadTables(s); if (routines[s]) void api.routines(profile.id, db, s).then((r) => (routines[s] = r)) } },
     ])
@@ -162,22 +164,33 @@
     ]
     if (t.type !== 'view') {
       items.push(
+        { label: '', sep: true },
         { label: 'Renombrar tabla', icon: 'pencil', run: () => ui.openSchema(locOf(s, t.name), 'rename_table', t.name) },
-        { label: 'Eliminar tabla', icon: 'trash', run: () => ui.openSchema(locOf(s, t.name), 'drop_table', t.name) },
+        { label: 'Eliminar tabla', icon: 'trash', danger: true, run: () => ui.openSchema(locOf(s, t.name), 'drop_table', t.name) },
       )
     }
     showMenu(e, items)
   }
 
-  const key = (e: KeyboardEvent, fn: () => void, caret?: () => void) => {
+  /** Patrón de árbol: ↑/↓ recorren las filas visibles, → despliega o baja al primer hijo, ← pliega; Inicio y Fin saltan a los extremos. */
+  const key = (e: KeyboardEvent, fn: () => void, caret?: () => void, open: boolean | null = null) => {
     if (e.key === 'Enter') { e.preventDefault(); fn() }
     else if (e.key === ' ') { e.preventDefault(); (caret ?? fn)() }
+    else if (e.key === 'ArrowRight' && open === false) { e.preventDefault(); (caret ?? fn)() }
+    else if (e.key === 'ArrowLeft' && open === true) { e.preventDefault(); (caret ?? fn)() }
+    else if (['ArrowDown', 'ArrowUp', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+      const items = [...(e.currentTarget as HTMLElement).closest('[role="tree"]')!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      const i = items.indexOf(e.currentTarget as HTMLElement)
+      const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowUp' ? i - 1 : i + 1
+      e.preventDefault()
+      items[Math.min(items.length - 1, Math.max(0, to))]?.focus()
+    }
   }
 </script>
 
 {#snippet row(depth: number, open: boolean | null, busy: boolean, icon: string, label: string, toggleFn: () => void, dbl?: () => void, info?: () => void, create?: () => void, caretFn?: () => void, oncontext?: (e: MouseEvent) => void)}
   <div class="item" style:padding-left="{8 + depth * 14}px" role="treeitem" data-kind={icon} tabindex="0" aria-selected="false"
-       aria-expanded={open === null ? undefined : open} onclick={toggleFn} ondblclick={dbl} oncontextmenu={oncontext} onkeydown={(e) => key(e, toggleFn, caretFn)}>
+       aria-expanded={open === null ? undefined : open} onclick={toggleFn} ondblclick={dbl} oncontextmenu={oncontext} onkeydown={(e) => key(e, toggleFn, caretFn, open)}>
     <span class="caret" onclick={caretFn ? (e) => { e.stopPropagation(); caretFn() } : undefined} role="presentation">{#if busy}<span class="spin"></span>{:else if open !== null}<Icon name={open ? 'down' : 'right'} size={12} />{/if}</span>
     <Icon name={icon} size={14} /><span class="label" title={label}>{label}</span>
     {#if create}<button class="ghost icon info" title="Nueva tabla" aria-label="Nueva tabla en {label}" onclick={(e) => { e.stopPropagation(); create() }}><Icon name="plus" size={13} /></button>{/if}

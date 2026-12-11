@@ -44,6 +44,7 @@
     clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
     bookmark: ['M6 3h12v18l-6-4-6 4z'],
     copy: ['M9 9h11v11H9z', 'M5 15V5a1 1 0 0 1 1-1h10'],
+    diagram: ['M3 3h7v6H3z', 'M14 15h7v6h-7z', 'M14 3h7v6h-7z', 'M10 6h4', 'M6.5 9v9.5H14'],
     file: ['M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z', 'M14 3v5h5'],
   }
   let { name, size = 16 }: { name: string; size?: number } = $props()

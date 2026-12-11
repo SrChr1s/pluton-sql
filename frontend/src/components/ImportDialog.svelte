@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
+  import { rows as fmtRows } from '../lib/plural'
+  import { confirmWrite } from '../lib/writeguard'
   import Icon from './Icon.svelte'
   import { api, errMsg, type CsvPreview, type ImportRequest } from '../lib/api'
   import { ui, type ImportTarget } from '../lib/ui.svelte'
@@ -75,6 +78,13 @@
 
   async function run() {
     if (!preview) return
+    const go = await confirmWrite(target.loc.profile, {
+      action: `Importar filas en ${target.loc.table}`,
+      database: target.loc.database,
+      lines: [`Se insertarán las filas de ${basename(path)}`],
+      confirmLabel: 'Importar',
+    })
+    if (!go) return
     phase = 'running'
     rows = 0
     error = ''
@@ -87,7 +97,7 @@
     try {
       const res = await api.importRun(jobId, req)
       if (res.cancelled) { phase = 'form'; ui.toast('Importación cancelada: no se insertó ninguna fila'); return }
-      ui.toast(`Importadas ${res.inserted.toLocaleString()} fila(s) en ${target.loc.table}`)
+      ui.toast(`Importadas ${fmtRows(res.inserted)} en ${target.loc.table}`)
       target.onDone()
       oncancel()
     } catch (e) {
@@ -101,11 +111,11 @@
 
 <div class="overlay" role="presentation" onclick={() => phase !== 'running' && oncancel()}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="im-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" use:modal role="dialog" aria-modal="true" aria-labelledby="im-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3 id="im-title">Importar CSV en {target.loc.table}</h3>
 
     {#if phase === 'running'}
-      <p class="run"><span class="orbit"></span> Importando… {rows.toLocaleString()} fila(s)</p>
+      <p class="run"><span class="orbit"></span> Importando… {fmtRows(rows)}</p>
       <p class="hint">Todo se inserta en una transacción: si algo falla o cancelas, no queda nada a medias.</p>
       <div class="actions"><button onclick={() => api.importCancel(jobId)}>Cancelar importación</button></div>
     {:else}
@@ -113,6 +123,10 @@
         <button onclick={choose} disabled={busy}><Icon name="folder" size={14} /> {path ? 'Cambiar archivo…' : 'Elegir archivo CSV…'}</button>
         {#if path}<span class="fname" title={path}>{basename(path)}</span>{/if}
       </div>
+
+      {#if !path}
+        <p class="hint">Un archivo CSV o de texto delimitado, codificado en UTF-8. La primera fila puede ser la cabecera; el separador se detecta solo (coma, punto y coma, tabulador o barra) y después eliges qué columna del archivo va a cada columna de la tabla.</p>
+      {/if}
 
       {#if path}
         <div class="opts">
@@ -127,7 +141,7 @@
 
       {#if preview}
         {#each preview.warnings as w}<p class="warn">⚠ {w}</p>{/each}
-        <div class="sect">Vista previa <span class="muted">({preview.rows.length} primeras filas, {preview.columns} columna(s))</span></div>
+        <div class="sect">Vista previa <span class="muted">({preview.rows.length === 1 ? 'primera fila' : `${preview.rows.length} primeras filas`}, {preview.columns === 1 ? '1 columna' : `${preview.columns} columnas`})</span></div>
         <div class="pv">
           <table>
             <thead><tr>{#each preview.header as h, i (i)}<th>{h}</th>{/each}</tr></thead>
@@ -167,7 +181,7 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 20; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 18px 20px; width: 760px; max-width: 94vw; max-height: 92vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
   h3 { margin: 0; font-size: 15px; }
   .file { display: flex; align-items: center; gap: 10px; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
   import Icon from './Icon.svelte'
   import { api, errMsg, type CellPreview } from '../lib/api'
   import { ui, type CellView } from '../lib/ui.svelte'
@@ -32,7 +33,7 @@
 
 <div class="overlay" role="presentation" onclick={onclose}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cv-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" use:modal role="dialog" aria-modal="true" aria-labelledby="cv-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3 id="cv-title">{view.title}</h3>
     {#if error}
       <p class="err" role="alert">{error}</p>
@@ -63,7 +64,7 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 20; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 18px 20px; width: 640px; max-width: 94vw; max-height: 92vh; overflow: auto; }
   h3 { margin: 0 0 6px; font-size: 15px; }
   .note { margin: 0 0 10px; color: var(--muted); display: flex; align-items: center; gap: 8px; }

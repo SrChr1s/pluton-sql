@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { modal } from '../lib/modal'
   import Icon from './Icon.svelte'
+  import EnvBadge from './EnvBadge.svelte'
   import { api, errMsg, type SchemaOp, type SchemaPlan, type TableStructure, type Table } from '../lib/api'
   import { ws } from '../lib/workspace.svelte'
   import type { TableLocation } from '../lib/table.svelte'
@@ -135,7 +137,7 @@
 
 <div class="overlay" role="presentation" onclick={() => !busy && oncancel()}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="modal" class:wide={kind === 'create_table'} role="dialog" aria-modal="true" aria-labelledby="sc-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" class:wide={kind === 'create_table'} use:modal role="dialog" aria-modal="true" aria-labelledby="sc-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3 id="sc-title">{titles[kind]}{loc.table && kind !== 'create_table' ? ` · ${loc.table}` : ''}</h3>
 
     {#if step === 'form'}
@@ -225,6 +227,7 @@
         </div>
       </form>
     {:else if plan}
+      <p class="where">En <b>{ws.active?.name}</b>{loc.database ? ` · base ${loc.database}` : ''} <EnvBadge env={ws.active?.env} /></p>
       <p class="sub">Este es el SQL que se ejecutará. Revísalo antes de confirmar.</p>
       <pre class="sql">{plan.statements.join(';\n\n')};</pre>
       {#each plan.warnings as w}<p class="warn">⚠ {w}</p>{/each}
@@ -240,7 +243,7 @@
 </div>
 
 <style>
-  .overlay { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 20; }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 18px 20px; width: 520px; max-width: 94vw; max-height: 92vh; overflow: auto; }
   .modal.wide { width: 860px; }
   h3 { margin: 0 0 10px; font-size: 15px; }
@@ -255,11 +258,13 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { border-radius: 14px; padding: 2px 10px; font: 12px var(--mono); }
   .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-  .chip b { background: var(--accent); color: var(--accent-fg); border-radius: 50%; width: 15px; height: 15px; display: inline-grid; place-items: center; font-size: 10px; margin-right: 5px; }
+  .chip b { background: var(--accent); color: var(--accent-fg); border-radius: 50%; width: 15px; height: 15px; display: inline-grid; place-items: center; font-size: var(--fs-xs); margin-right: 5px; }
   .seg { display: flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; align-self: flex-start; }
   .seg button { border: none; border-radius: 0; padding: 4px 14px; background: transparent; }
   .seg button.on { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
   .sub { margin: 0; color: var(--muted); }
+  .where { margin: 0 0 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); }
+  .where b { color: var(--text); font-weight: 600; }
   .note { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); }
   .note.danger { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
   .warn { margin: 6px 0 0; color: var(--warn); font-size: 12.5px; }
