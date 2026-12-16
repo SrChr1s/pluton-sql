@@ -3,6 +3,10 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
 
 	"github.com/SrChr1s/pluton-sql/internal/config"
 	"github.com/SrChr1s/pluton-sql/internal/driver"
@@ -38,6 +42,9 @@ func (s *ConnectionService) List() ([]config.ConnectionProfile, error) { return 
 // Save guarda el perfil. Si password no está vacía se actualiza en el llavero;
 // vacía conserva la existente.
 func (s *ConnectionService) Save(p config.ConnectionProfile, password string) (config.ConnectionProfile, error) {
+	if err := validateProfile(p); err != nil {
+		return p, err
+	}
 	p, err := s.store.Save(p)
 	if err != nil {
 		return p, err
@@ -78,11 +85,13 @@ func (s *ConnectionService) DisconnectDatabase(id, database string) {
 
 func (s *ConnectionService) Delete(id string) error {
 	s.sess.Close(id)
-	if err := secrets.Delete(id); err != nil {
-		return err
-	}
 	if err := s.store.Delete(id); err != nil {
 		return err
+	}
+	// La contraseña es de mejor esfuerzo: con el llavero bloqueado o ausente la conexión se borra igual (como máximo
+	// queda una entrada huérfana en el llavero), en vez de quedar imposible de eliminar.
+	if err := secrets.Delete(id); err != nil {
+		log.Printf("conexiones: no se pudo borrar la contraseña del llavero: %v", err)
 	}
 	if s.onDelete != nil {
 		s.onDelete(id)
@@ -105,4 +114,24 @@ func (s *ConnectionService) Test(p config.ConnectionProfile, password string) er
 		return err
 	}
 	return db.Close()
+}
+
+// validateProfile rechaza un perfil que no podría conectar nunca.
+func validateProfile(p config.ConnectionProfile) error {
+	if strings.TrimSpace(p.Name) == "" {
+		return errors.New("la conexión necesita un nombre")
+	}
+	if len([]rune(p.Name)) > 200 {
+		return errors.New("el nombre de la conexión es demasiado largo (máximo 200 caracteres)")
+	}
+	if _, err := driver.Get(p.Driver); err != nil {
+		return fmt.Errorf("motor %q no soportado", p.Driver)
+	}
+	if p.Port < 0 || p.Port > 65535 {
+		return fmt.Errorf("el puerto %d no es válido (0 a 65535; 0 usa el del motor)", p.Port)
+	}
+	if p.Driver == "sqlite" && strings.TrimSpace(p.FilePath) == "" {
+		return errors.New("falta el archivo de la base SQLite")
+	}
+	return nil
 }
