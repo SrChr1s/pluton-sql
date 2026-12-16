@@ -200,7 +200,7 @@ func (s *QueryService) Execute(queryID, tabID, profileID, database, sqlText stri
 				}
 			}
 		} else {
-			isQuery = returnsRows(sqlText)
+			isQuery = mayReturnRows(sqlText, d.Name())
 		}
 		s.rec.Record(profileID, database, sqlText, res.DurationMs, rows, isQuery, res.Error)
 	}
@@ -292,7 +292,7 @@ func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script
 	for i, st := range stmts {
 		for n := 0; n < max(st.Count, 1); n++ {
 			t0 := time.Now()
-			rs, err := s.run(ctx, q, st.SQL, drv == "mssql", keep)
+			rs, err := s.run(ctx, q, st.SQL, drv, keep)
 			if err != nil {
 				res.Error, res.ErrorStmt, res.ErrorSQL, res.ErrorFrom = err.Error(), i+1, st.SQL, pos[i]
 				return res
@@ -309,10 +309,10 @@ func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script
 	return res
 }
 
-// run ejecuta una sentencia. Con multi (SQL Server, donde un lote puede traer varios SELECT) devuelve un
-// resultado por cada conjunto de filas. keep decide si se leen las filas de un conjunto o se omiten.
-func (s *QueryService) run(ctx context.Context, db querier, sqlText string, multi bool, keep func() bool) ([]QueryResult, error) {
-	if !returnsRows(sqlText) {
+// run ejecuta una sentencia. En SQL Server un lote puede traer varios SELECT: devuelve un resultado por cada
+// conjunto de filas. keep decide si se leen las filas de un conjunto o se omiten.
+func (s *QueryService) run(ctx context.Context, db querier, sqlText, drv string, keep func() bool) ([]QueryResult, error) {
+	if !mayReturnRows(sqlText, drv) {
 		r, err := db.ExecContext(ctx, sqlText)
 		if err != nil {
 			return nil, err
@@ -325,26 +325,34 @@ func (s *QueryService) run(ctx context.Context, db querier, sqlText string, mult
 		return nil, err
 	}
 	defer rows.Close()
+	multi := drv == "mssql"
 	var out []QueryResult
 	for {
 		res := QueryResult{Columns: []string{}, Rows: [][]any{}, IsQuery: true}
-		if keep() {
-			if err := readRows(rows, &res, DefaultRowLimit); err != nil {
-				return nil, err
-			}
-		} else {
-			res.Omitted = true
-			if res.Columns, err = rows.Columns(); err != nil {
-				return nil, err
-			}
+		cols, err := rows.Columns()
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, res)
+		// Sin columnas no hay filas: un CALL o un lote que solo ejecutó sentencias no produce resultado.
+		if len(cols) > 0 {
+			if keep() {
+				if err := readRows(rows, &res, DefaultRowLimit); err != nil {
+					return nil, err
+				}
+			} else {
+				res.Omitted, res.Columns = true, cols
+			}
+			out = append(out, res)
+		}
 		if !multi || !rows.NextResultSet() {
 			break
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(out) == 0 {
+		out = []QueryResult{{Columns: []string{}, Rows: [][]any{}}}
 	}
 	return out, nil
 }
@@ -449,6 +457,35 @@ func returnsRows(q string) bool {
 	switch strings.ToUpper(w) {
 	case "SELECT", "WITH", "SHOW", "PRAGMA", "EXPLAIN", "VALUES", "DESCRIBE", "DESC", "TABLE":
 		return true
+	}
+	return false
+}
+
+// mayReturnRows dice si la sentencia puede devolver filas y hay que ejecutarla con una consulta (y no con Exec,
+// que las descarta): las que empiezan como una consulta, las que llaman a un procedimiento, los lotes de SQL
+// Server (DECLARE, SET, IF… pueden acabar en un SELECT) y las escrituras con RETURNING u OUTPUT.
+func mayReturnRows(q, drv string) bool {
+	if returnsRows(q) {
+		return true
+	}
+	w := sqlWords(q, drv)
+	if len(w) == 0 {
+		return false
+	}
+	switch w[0] {
+	case "CALL", "EXEC", "EXECUTE", "FETCH", "HELP", "CHECK", "OPTIMIZE", "REPAIR", "ANALYZE", "CHECKSUM":
+		return true
+	case "DECLARE", "SET", "IF", "WHILE", "BEGIN":
+		if drv != "mssql" {
+			return false
+		}
+		return !(w[0] == "BEGIN" && len(w) > 1 && (w[1] == "TRAN" || w[1] == "TRANSACTION"))
+	case "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE":
+		for _, x := range w {
+			if x == "RETURNING" || x == "OUTPUT" {
+				return true
+			}
+		}
 	}
 	return false
 }
