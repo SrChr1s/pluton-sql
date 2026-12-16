@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -55,7 +56,29 @@ func (s *ImportService) Preview(path, delimiter string, hasHeader bool) (*transf
 	return transfer.ReadPreview(path, d, hasHeader, 20)
 }
 
-var textualType = regexp.MustCompile(`(?i)char|text|string|clob|enum|set`)
+var textualRe = regexp.MustCompile(`(?i)char|text|string|clob|^set\b`)
+
+var binaryRe = regexp.MustCompile(`(?i)bytea|blob|binary|image`)
+
+// isTextual dice si una cadena vacía es un valor válido de la columna (si no, se toma como NULL). Las listas
+// («text[]») y los tipos con «set» dentro del nombre (datetimeoffset) no son de texto.
+func isTextual(typ string) bool {
+	t := strings.ToLower(typ)
+	if strings.Contains(t, "[]") || strings.Contains(t, "array") {
+		return false
+	}
+	return textualRe.MatchString(t)
+}
+
+// importValue convierte el texto del CSV: el binario se exporta como «0x…» y se vuelve a bytes.
+func importValue(v, typ string) any {
+	if len(v) > 2 && (v[:2] == "0x" || v[:2] == "0X") && binaryRe.MatchString(typ) {
+		if b, err := hex.DecodeString(v[2:]); err == nil {
+			return b
+		}
+	}
+	return v
+}
 
 // Run importa el CSV en una transacción: si cualquier fila falla no se inserta ninguna.
 func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error) {
@@ -139,14 +162,17 @@ func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error)
 		}
 		line := r.Line()
 		if len(rec) <= maxSrc {
-			return nil, fmt.Errorf("fila %d: tiene %d columna(s) y el mapeo necesita al menos %d; no se importó nada", line, len(rec), maxSrc+1)
+			return nil, fmt.Errorf("línea %d: tiene %d columna(s) y el mapeo necesita al menos %d; no se importó nada", line, len(rec), maxSrc+1)
 		}
 		for i, c := range cols {
 			v := rec[srcs[i]]
-			if v == "" && (req.EmptyAsNull || !textualType.MatchString(types[c])) {
+			if v == "" && (req.EmptyAsNull || !isTextual(types[c])) {
 				args[i] = nil // una cadena vacía no es un número ni una fecha válidos: se toma como NULL
+				if binaryRe.MatchString(types[c]) {
+					args[i] = []byte(nil) // el driver de SQL Server envía un NULL sin tipo como nvarchar, y no se convierte a varbinary
+				}
 			} else {
-				args[i] = v
+				args[i] = importValue(v, types[c])
 			}
 		}
 		if _, err := prep.ExecContext(ctx, args...); err != nil {
@@ -154,7 +180,7 @@ func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error)
 				res.Cancelled = true
 				return res, nil
 			}
-			return nil, fmt.Errorf("fila %d: %w (no se importó nada)", line, err)
+			return nil, fmt.Errorf("línea %d: %w (no se importó nada)", line, err)
 		}
 		res.Inserted++
 		if res.Inserted%500 == 0 && time.Since(lastEmit) > 250*time.Millisecond {

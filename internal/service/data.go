@@ -100,7 +100,7 @@ func (s *DataService) Page(req PageRequest) (*TablePage, error) {
 	if err != nil {
 		return nil, err
 	}
-	where, err := whereClause(req.Filter)
+	where, err := whereClause(req.Filter, d.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *DataService) Count(ref TableRef, filter string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	where, err := whereClause(filter)
+	where, err := whereClause(filter, d.Name())
 	if err != nil {
 		return 0, err
 	}
@@ -299,15 +299,16 @@ func orderClause(d driver.Dialect, meta []driver.ColumnInfo, orderBy string, des
 	return "", nil
 }
 
-func whereClause(filter string) (string, error) {
+func whereClause(filter, drv string) (string, error) {
 	f := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(filter), ";"))
 	if f == "" {
 		return "", nil
 	}
-	if strings.Contains(f, ";") {
+	if len(splitBySemicolon(f, drv)) > 1 { // un «;» dentro de una cadena o un comentario no cuenta
 		return "", errors.New("el filtro debe ser una sola expresión, sin ';'")
 	}
-	return " WHERE (" + f + ")", nil
+	// El salto de línea evita que un comentario «--» al final se coma el paréntesis de cierre.
+	return " WHERE (" + f + "\n)", nil
 }
 
 // coerce deja los números enteros como int64: JSON los entrega como float64 y algunos

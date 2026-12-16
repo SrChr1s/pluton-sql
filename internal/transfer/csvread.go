@@ -87,7 +87,7 @@ func OpenCSV(path string, delim rune, hasHeader bool) (*Reader, error) {
 		}
 		delim = DetectDelimiter(string(sample))
 	}
-	c := csv.NewReader(br)
+	c := csv.NewReader(&crKeeper{r: br})
 	c.Comma = delim
 	c.FieldsPerRecord = -1 // la longitud de cada fila la comprueba quien importa, con su número de fila
 	c.ReuseRecord = false
@@ -109,22 +109,28 @@ func OpenCSV(path string, delim rune, hasHeader bool) (*Reader, error) {
 
 func (r *Reader) delimiterRune() rune { return r.r.Comma }
 
-// Next devuelve el siguiente registro. Línea es el nº de registro del archivo (la cabecera cuenta como 1).
+// Next devuelve el siguiente registro.
 func (r *Reader) Next() ([]string, error) {
 	rec, err := r.r.Read()
 	if err != nil {
 		return nil, err
 	}
 	r.line++
-	for _, f := range rec {
+	if l, _ := r.r.FieldPos(0); l > 0 {
+		r.line = l // la línea del archivo donde empieza el registro (un campo con saltos o líneas en blanco la desplazan)
+	}
+	for i, f := range rec {
 		if !utf8.ValidString(f) {
-			return nil, fmt.Errorf("fila %d: el archivo no está en UTF-8 (conviértelo antes de importar)", r.line)
+			return nil, fmt.Errorf("línea %d: el archivo no está en UTF-8 (conviértelo antes de importar)", r.line)
+		}
+		if strings.Contains(f, crMark) {
+			rec[i] = strings.ReplaceAll(f, crMark, "\r")
 		}
 	}
 	return rec, nil
 }
 
-// Line es el número del último registro leído (la cabecera cuenta como el 1).
+// Line es la línea del archivo donde empieza el último registro leído (la primera es la 1).
 func (r *Reader) Line() int { return r.line }
 
 func (r *Reader) Close() error { return r.f.Close() }
@@ -179,4 +185,50 @@ func ReadPreview(path string, delim rune, hasHeader bool, maxRows int) (*Preview
 		p.Header = []string{}
 	}
 	return p, nil
+}
+
+// crMark sustituye a «\r» dentro de un campo entrecomillado mientras encoding/csv lee el archivo: esa
+// biblioteca descarta el «\r» de cada «\r\n», incluso dentro de comillas, y un texto con saltos de línea de
+// Windows volvería cambiado. Es un carácter no asignado de Unicode que no aparece en datos reales.
+const crMark = "\uFFFF"
+
+// crKeeper cambia «\r» por crMark solo dentro de comillas. Alterna el estado en cada «"»: en un CSV válido
+// las comillas de escape («""») se cancelan solas.
+type crKeeper struct {
+	r       io.Reader
+	inQuote bool
+	pend    []byte
+	err     error // error del lector subyacente, que se entrega cuando pend se vacía
+}
+
+func (k *crKeeper) Read(p []byte) (int, error) {
+	if len(k.pend) > 0 {
+		n := copy(p, k.pend)
+		k.pend = k.pend[n:]
+		return n, nil
+	}
+	if k.err != nil {
+		return 0, k.err
+	}
+	buf := make([]byte, max(len(p)/3, 1)) // cada «\r» puede crecer a 3 bytes
+	n, err := k.r.Read(buf)
+	out := make([]byte, 0, n+8)
+	for _, c := range buf[:n] {
+		switch {
+		case c == '"':
+			k.inQuote = !k.inQuote
+			out = append(out, c)
+		case c == '\r' && k.inQuote:
+			out = append(out, crMark...)
+		default:
+			out = append(out, c)
+		}
+	}
+	m := copy(p, out)
+	k.pend = out[m:]
+	if len(k.pend) > 0 {
+		k.err = err
+		return m, nil
+	}
+	return m, err
 }

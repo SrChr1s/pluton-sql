@@ -114,7 +114,7 @@ func TestImportIsAllOrNothing(t *testing.T) {
 	// El id de la fila 4 está repetido: las 2 filas válidas anteriores no deben quedar guardadas.
 	p := csvFile(t, "id,nombre\n1,Ana\n2,Luis\n2,Repetido\n5,Eva\n")
 	_, err := s.Run("i", importReq(p, ImportMap{"id", 0}, ImportMap{"nombre", 1}))
-	if err == nil || !strings.Contains(err.Error(), "fila 4") || !strings.Contains(err.Error(), "no se importó nada") {
+	if err == nil || !strings.Contains(err.Error(), "línea 4") || !strings.Contains(err.Error(), "no se importó nada") {
 		t.Fatalf("debe indicar la fila que falla: %v", err)
 	}
 	if n := rowCount(t, db, "destino"); n != 0 {
@@ -122,7 +122,7 @@ func TestImportIsAllOrNothing(t *testing.T) {
 	}
 	// Fila con menos columnas de las que necesita el mapeo.
 	_, err = s.Run("i", importReq(csvFile(t, "a,b\nAna,1\nsolo\n"), ImportMap{"nombre", 0}, ImportMap{"edad", 1}))
-	if err == nil || !strings.Contains(err.Error(), "fila 3") {
+	if err == nil || !strings.Contains(err.Error(), "línea 3") {
 		t.Errorf("fila corta: %v", err)
 	}
 	if n := rowCount(t, db, "destino"); n != 0 {

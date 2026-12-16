@@ -95,7 +95,7 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 		if err != nil {
 			return nil, err
 		}
-		where, err := whereClause(req.Filter)
+		where, err := whereClause(req.Filter, d.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -106,6 +106,9 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 		}
 	case "query":
 		query = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(req.SQL), ";"))
+		if err := singleStatement(query, d.Name()); err != nil {
+			return nil, err
+		}
 		if !returnsRows(query) {
 			return nil, errors.New("solo se pueden exportar consultas que devuelven filas (SELECT, WITH…)")
 		}
@@ -169,6 +172,7 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 		return fail(err)
 	}
 
+	guid := guidColumns(rows)
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
@@ -178,6 +182,11 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return fail(err)
+		}
+		for i := range vals {
+			if guid[i] {
+				vals[i] = guidValue(vals[i])
+			}
 		}
 		if err := w.Row(vals); err != nil {
 			return fail(err)
@@ -213,4 +222,17 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 	}
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res, nil
+}
+
+// singleStatement rechaza un texto con varias sentencias. PostgreSQL y MySQL ya las rechazan al ejecutar, pero
+// SQL Server ejecuta el lote entero: exportar «SELECT 1; DELETE FROM t» borraría las filas.
+func singleStatement(q, drv string) error {
+	stmts := splitStatements(q, drv)
+	if drv == "mssql" && len(stmts) == 1 {
+		stmts = splitBySemicolon(stmts[0].SQL, drv)
+	}
+	if len(stmts) > 1 {
+		return fmt.Errorf("el texto tiene %d sentencias: exporta una sola (selecciónala en el editor)", len(stmts))
+	}
+	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -387,6 +388,7 @@ func readRows(rows *sql.Rows, res *QueryResult, limit, maxCell int) error {
 		return err
 	}
 	res.Columns = cols
+	guid := guidColumns(rows)
 	for rows.Next() {
 		if len(res.Rows) >= limit {
 			res.Truncated = true
@@ -401,6 +403,9 @@ func readRows(rows *sql.Rows, res *QueryResult, limit, maxCell int) error {
 			return err
 		}
 		for i, v := range vals {
+			if guid[i] {
+				v = guidValue(v)
+			}
 			vals[i] = capCell(normalize(v), maxCell)
 		}
 		res.Rows = append(res.Rows, vals)
@@ -427,6 +432,11 @@ func normalize(v any) any {
 	case int64:
 		if x > 1<<53 || x < -(1<<53) { // JS pierde precisión
 			return itoa(x)
+		}
+		return x
+	case uint64: // BIGINT UNSIGNED de MySQL
+		if x > 1<<53 {
+			return strconv.FormatUint(x, 10)
 		}
 		return x
 	case float64:
@@ -509,4 +519,39 @@ func capCell(v any, max int) any {
 		cut--
 	}
 	return str[:cut] + "… (recortado: " + itoa(int64(len(str))) + " bytes en total)"
+}
+
+// guidColumns marca las columnas uniqueidentifier: el driver de SQL Server las entrega como 16 bytes en el orden
+// de red (mixto), que se verían como «0x…» ilegible y no se podrían usar de vuelta en un WHERE.
+func guidColumns(rows *sql.Rows) []bool {
+	cts, err := rows.ColumnTypes()
+	out := make([]bool, len(cts))
+	if err != nil {
+		return out
+	}
+	for i, ct := range cts {
+		out[i] = strings.EqualFold(ct.DatabaseTypeName(), "UNIQUEIDENTIFIER")
+	}
+	return out
+}
+
+// guidValue escribe 16 bytes como GUID (los tres primeros grupos van en orden inverso).
+func guidValue(v any) any {
+	b, ok := v.([]byte)
+	if !ok || len(b) != 16 {
+		return v
+	}
+	const hx = "0123456789ABCDEF"
+	order := [16]int{3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15}
+	var out [36]byte
+	o := 0
+	for i, j := range order {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			out[o] = '-'
+			o++
+		}
+		out[o], out[o+1] = hx[b[j]>>4], hx[b[j]&15]
+		o += 2
+	}
+	return string(out[:])
 }

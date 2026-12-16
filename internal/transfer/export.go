@@ -41,14 +41,28 @@ func hexOf(b []byte) string { return hex.EncodeToString(b) }
 
 // dedupe hace únicos los nombres de columna (SELECT a.id, b.id): id, id_2, id_3…
 func dedupe(cols []string) []string {
+	used := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		used[c] = true // los nombres originales no se pueden ocupar con uno generado
+	}
 	seen := map[string]int{}
+	first := map[string]bool{}
 	out := make([]string, len(cols))
 	for i, c := range cols {
-		seen[c]++
-		if seen[c] > 1 {
-			c = fmt.Sprintf("%s_%d", c, seen[c])
+		if !first[c] {
+			first[c] = true
+			out[i] = c
+			continue
 		}
-		out[i] = c
+		for {
+			seen[c]++
+			n := fmt.Sprintf("%s_%d", c, seen[c]+1)
+			if !used[n] {
+				used[n] = true
+				out[i] = n
+				break
+			}
+		}
 	}
 	return out
 }
@@ -91,15 +105,22 @@ func csvCell(v any) string {
 	case time.Time:
 		// Con espacio y sin "T"/"Z": es lo que aceptan al reimportar PostgreSQL, MySQL y SQL Server (MySQL
 		// rechaza 2026-01-02T03:04:05Z) y lo que Excel reconoce como fecha. El desfase solo se escribe si existe.
+		// 9 decimales: se recorta lo que sobra, y datetime2(7) de SQL Server conserva sus 7.
 		if _, off := x.Zone(); off == 0 {
-			return x.Format("2006-01-02 15:04:05.999999")
+			return x.Format("2006-01-02 15:04:05.999999999")
 		}
-		return x.Format("2006-01-02 15:04:05.999999-07:00")
+		return x.Format("2006-01-02 15:04:05.999999999-07:00")
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return ""
+		if math.IsNaN(x) {
+			return "NaN"
+		}
+		if math.IsInf(x, 0) {
+			if x > 0 {
+				return "Infinity"
+			}
+			return "-Infinity"
 		}
 		return strconv.FormatFloat(x, 'f', -1, 64)
 	case bool:
@@ -143,6 +164,17 @@ type jsonWriter struct {
 
 func NewJSON(w io.Writer) Writer { return &jsonWriter{w: w} }
 
+// marshalJSON codifica sin escapar <, > ni &: el archivo debe leerse igual que el dato (un «<b>» no es «\u003cb\u003e»).
+func marshalJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(b.Bytes(), "\n"), nil
+}
+
 func jsonValue(v any) any {
 	switch x := v.(type) {
 	case []byte:
@@ -162,7 +194,7 @@ func jsonValue(v any) any {
 
 func (j *jsonWriter) Begin(cols []string) error {
 	for _, c := range dedupe(cols) {
-		k, err := json.Marshal(c)
+		k, err := marshalJSON(c)
 		if err != nil {
 			return err
 		}
@@ -182,7 +214,7 @@ func (j *jsonWriter) Row(vals []any) error {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		enc, err := json.Marshal(jsonValue(v)) // los enteros salen exactos, sin pasar por float64
+		enc, err := marshalJSON(jsonValue(v)) // los enteros salen exactos, sin pasar por float64
 		if err != nil {
 			return err
 		}
@@ -263,9 +295,20 @@ func Literal(engine string, v any) string {
 		return "NULL"
 	case int64:
 		return strconv.FormatInt(x, 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return "NULL"
+			if engine != "postgres" { // el único de los cuatro que guarda NaN e Infinity en una columna float
+				return "NULL"
+			}
+			switch {
+			case math.IsNaN(x):
+				return "'NaN'"
+			case x > 0:
+				return "'Infinity'"
+			}
+			return "'-Infinity'"
 		}
 		return strconv.FormatFloat(x, 'g', -1, 64)
 	case bool:
@@ -277,9 +320,15 @@ func Literal(engine string, v any) string {
 		}
 		return "0"
 	case time.Time:
-		layout := "2006-01-02 15:04:05.999999"
-		if engine == "postgres" {
-			layout = "2006-01-02 15:04:05.999999Z07:00"
+		layout := "2006-01-02 15:04:05.999999999"
+		switch engine {
+		case "postgres":
+			layout += "Z07:00"
+		case "mssql":
+			// datetimeoffset necesita su desfase o el instante cambia; con desfase 0 sirve igual para datetime2.
+			if _, off := x.Zone(); off != 0 {
+				layout += " -07:00"
+			}
 		}
 		return "'" + x.Format(layout) + "'"
 	case []byte:

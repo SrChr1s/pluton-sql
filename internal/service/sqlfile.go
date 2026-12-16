@@ -29,6 +29,9 @@ func ReadSQLFile(path string) (*SQLFile, error) {
 	if st.IsDir() {
 		return nil, fmt.Errorf("%s es una carpeta", path)
 	}
+	if !st.Mode().IsRegular() { // una tubería o un dispositivo no terminan de leerse
+		return nil, fmt.Errorf("%s no es un archivo normal", path)
+	}
 	if st.Size() > MaxSQLFileBytes {
 		return nil, fmt.Errorf("el archivo pesa %d MB; el límite para abrirlo en el editor es %d MB", st.Size()>>20, MaxSQLFileBytes>>20)
 	}
