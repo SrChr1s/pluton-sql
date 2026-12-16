@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -58,6 +59,8 @@ type ExecResult struct {
 	DurationMs int64  `json:"durationMs"`
 	// TxLost: se perdió la conexión de la transacción abierta, y el servidor la revirtió.
 	TxLost bool `json:"txLost"`
+	// Notice: aviso para el usuario que no es un error (p. ej. el script dejó una transacción abierta en modo automático).
+	Notice string `json:"notice"`
 }
 
 // Recorder registra cada ejecución (lo implementa el historial). Es opcional.
@@ -220,7 +223,16 @@ func (s *QueryService) runScript(ctx context.Context, db *sql.DB, drv, script st
 		return res
 	}
 	defer conn.Close() // al devolverla al pool, el driver de SQL Server reinicia la sesión (vuelve a la base original)
-	return s.runStatements(ctx, conn, drv, script, stmts, res)
+	s.runStatements(ctx, conn, drv, script, stmts, res)
+	// Una conexión que sale con el estado cambiado (SET, tablas temporales) o con un BEGIN sin cerrar no vuelve al
+	// pool: la siguiente ejecución, quizá de otra pestaña, caería dentro. Se cierra y el servidor deshace el resto.
+	if taint, open := scriptEffects(stmts, drv); taint {
+		_ = conn.Raw(func(any) error { return sqldriver.ErrBadConn })
+		if open {
+			res.Notice = "El script dejó una transacción abierta (BEGIN sin COMMIT): se revirtió al terminar. Para trabajar con transacciones usa el modo Manual de la barra."
+		}
+	}
+	return res
 }
 
 // runInTx ejecuta el script dentro de la transacción de la pestaña.

@@ -612,6 +612,7 @@ export namespace service {
 	    stmtTotal: number;
 	    durationMs: number;
 	    txLost: boolean;
+	    notice: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ExecResult(source);
@@ -627,6 +628,7 @@ export namespace service {
 	        this.stmtTotal = source["stmtTotal"];
 	        this.durationMs = source["durationMs"];
 	        this.txLost = source["txLost"];
+	        this.notice = source["notice"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

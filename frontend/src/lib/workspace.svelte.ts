@@ -463,6 +463,7 @@ class Workspace {
       // Si se editó el texto mientras corría, la posición ya no sirve.
       t.errorPos = exec.error && t.sql === before ? errorSpan(t.sql, exec, text === undefined ? 0 : offset) : null
       if (exec.results.some((r) => changesSchema(r.sql))) this.invalidateIndex() // la estructura pudo cambiar
+      if (exec.notice) ui.toast(exec.notice)
       if (exec.txLost) ui.toast('Se perdió la conexión de la transacción: el servidor la revirtió.', 'err')
     } catch (e) {
       // No hubo ejecución (p. ej. no se pudo conectar).

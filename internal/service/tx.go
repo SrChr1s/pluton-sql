@@ -297,3 +297,52 @@ func contains(list []string, v string) bool {
 	}
 	return false
 }
+
+// scriptEffects mira qué dejaría un script en la conexión del pool: taint si cambia el estado de la sesión (SET,
+// USE, tablas temporales…) y openTx si termina con una transacción abierta por un BEGIN suyo.
+func scriptEffects(stmts []Stmt, drv string) (taint, openTx bool) {
+	if drv == "sqlite" { // las bases en memoria viven en la conexión: no se descarta ninguna
+		return false, false
+	}
+	for _, st := range stmts {
+		w := sqlWords(st.SQL, drv)
+		if len(w) == 0 {
+			continue
+		}
+		at := func(k int) string {
+			if k < len(w) {
+				return w[k]
+			}
+			return ""
+		}
+		switch w[0] {
+		case "SET", "RESET", "USE", "PREPARE", "DISCARD", "LISTEN", "DEALLOCATE":
+			taint = true
+		case "CREATE":
+			if at(1) == "TEMP" || at(1) == "TEMPORARY" || at(2) == "TEMP" || at(2) == "TEMPORARY" {
+				taint = true
+			}
+		case "BEGIN":
+			if (drv == "mssql" && (at(1) == "TRAN" || at(1) == "TRANSACTION")) || drv == "postgres" || (drv == "mysql" && at(1) != "NOT") {
+				openTx = true
+			}
+		case "START":
+			openTx = at(1) == "TRANSACTION"
+		case "COMMIT", "ABORT", "END":
+			if w[0] != "END" || drv == "postgres" {
+				openTx = false
+			}
+		case "ROLLBACK":
+			if at(1) != "TO" && at(1) != "PREPARED" {
+				openTx = false
+			}
+		default:
+			for _, x := range w {
+				if x == "SET_CONFIG" {
+					taint = true
+				}
+			}
+		}
+	}
+	return taint || openTx, openTx
+}
