@@ -30,6 +30,8 @@ export type QueryTab = {
   manual: boolean
   /** La transacción abierta de la pestaña (null si no hay). */
   tx: TxState | null
+  /** El resultado visible se leyó dentro de una transacción abierta (si ya no existe, no se puede pedir más filas: serían de otra vista). */
+  execInTx: boolean
   /** Último plan de ejecución pedido (pestaña «Plan») y la sentencia a la que corresponde. */
   plan: Plan | null
   planSql: string
@@ -373,7 +375,7 @@ class Workspace {
       title: opts.title ?? this.freeTitle(),
       sql: opts.sql ?? '',
       database: opts.database ?? this.treeDb,
-      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, plan: null, planSql: '', queryId: '',
+      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, execInTx: false, plan: null, planSql: '', queryId: '',
       filePath: '', savedSql: '', crlf: false, lastSql: '',
     })
   }
@@ -472,6 +474,7 @@ class Workspace {
       t.errorPos = null
     }
     await this.syncTx(t)
+    t.execInTx = !!t.tx
     t.running = false
     this.historyVersion++
   }
@@ -580,6 +583,13 @@ class Workspace {
     if (!t || !p || t.running || t.loadingMore || !t.exec) return
     const sr = shownResult(t.exec, t.resultIdx)
     if (!sr?.reloadable) return
+    if (t.execInTx) {
+      await this.syncTx(t)
+      if (!t.tx) {
+        ui.toast('La transacción en la que se leyó este resultado ya no existe: vuelve a ejecutar la consulta para cargar más filas.', 'err')
+        return
+      }
+    }
     const have = sr.result.rows.length
     t.loadingMore = true
     t.queryId = crypto.randomUUID()
@@ -780,7 +790,7 @@ class Workspace {
       const raw = JSON.parse(saved) as Pick<QueryTab, 'title' | 'sql' | 'database' | 'filePath' | 'savedSql' | 'crlf'>[]
       return raw.map((r): QueryTab => ({
         kind: 'query', id: crypto.randomUUID(), title: r.title, sql: r.sql, database: '', bound: false, // se entra siempre a la base del perfil, no a la última usada
-        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, plan: null, planSql: '', queryId: '',
+        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, execInTx: false, plan: null, planSql: '', queryId: '',
         filePath: r.filePath ?? '', savedSql: r.savedSql ?? '', crlf: r.crlf ?? false, lastSql: '',
       }))
     } catch {

@@ -137,9 +137,19 @@ func txControlError(stmts []Stmt, drv string) (idx int, msg string) {
 			}
 		}
 		if bad == "" && drv == "mssql" {
-			for _, x := range w {
-				if x == "COMMIT" {
+			// En un lote de T-SQL pueden ir en cualquier parte (un CATCH con ROLLBACK TRAN, un IF @@TRANCOUNT > 0 …).
+			for k, x := range w {
+				switch x {
+				case "COMMIT":
 					bad = "COMMIT"
+				case "ROLLBACK":
+					nm := ""
+					if k+2 < len(w) && (w[k+1] == "TRAN" || w[k+1] == "TRANSACTION") {
+						nm = w[k+2]
+					}
+					if nm == "" || nm == "END" || nm == "ELSE" || nm == "SELECT" || nm == "PRINT" || nm == "RETURN" { // sin nombre de savepoint
+						bad = "ROLLBACK"
+					}
 				}
 			}
 		}

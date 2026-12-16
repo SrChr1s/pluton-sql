@@ -181,7 +181,9 @@ func TestTxControlError(t *testing.T) {
 		{"BEGIN", "postgres", false},
 		{"BEGIN TRAN", "mssql", true},
 		{"BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", "mssql", false},
-		{"BEGIN TRY SELECT 1 END TRY BEGIN CATCH ROLLBACK TRAN END CATCH", "mssql", false}, // ROLLBACK no es la primera palabra del lote…
+		{"BEGIN TRY SELECT 1 END TRY BEGIN CATCH ROLLBACK TRAN END CATCH", "mssql", true},
+		{"IF @@TRANCOUNT > 0 ROLLBACK", "mssql", true},
+		{"SELECT 1; ROLLBACK TRAN sp1", "mssql", false},
 		{"SELECT 'COMMIT'", "postgres", false},
 		{"-- COMMIT\nSELECT 1", "mysql", false},
 		{"END", "postgres", true},
