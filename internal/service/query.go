@@ -120,36 +120,42 @@ func (s *QueryService) FetchMore(queryID, tabID, profileID, database, sqlText st
 		return nil, errors.New("solo se pueden cargar más filas de una consulta de solo lectura (un SELECT)")
 	}
 	start := time.Now()
-	var q querier
+	read := func(q querier) (*QueryResult, error) {
+		rows, err := q.QueryContext(ctx, stmts[0].SQL)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		res := &QueryResult{Columns: []string{}, Rows: [][]any{}, IsQuery: true}
+		for i := 0; i < offset; i++ {
+			if !rows.Next() { // el resultado cambió y ya no hay tantas filas
+				if err := rows.Err(); err != nil {
+					return nil, err
+				}
+				res.Columns, _ = rows.Columns()
+				return res, nil
+			}
+		}
+		if err := readRows(rows, res, limit); err != nil {
+			return nil, err
+		}
+		return res, nil
+	}
+	var res *QueryResult
 	if t := s.txOf(tabID); t != nil && t.profile == profileID && t.database == database {
 		// La pestaña tiene una transacción abierta: se lee dentro de ella, para ver sus cambios.
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		q = t.tx
+		err = t.guarded(ctx, func() (e error) { res, e = read(t.tx); return })
 	} else {
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			return nil, err
+		conn, cerr := db.Conn(ctx)
+		if cerr != nil {
+			return nil, cerr
 		}
 		defer conn.Close()
-		q = conn
+		res, err = read(conn)
 	}
-	rows, err := q.QueryContext(ctx, stmts[0].SQL)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	res := &QueryResult{Columns: []string{}, Rows: [][]any{}, IsQuery: true}
-	for i := 0; i < offset; i++ {
-		if !rows.Next() { // el resultado cambió y ya no hay tantas filas
-			if err := rows.Err(); err != nil {
-				return nil, err
-			}
-			res.Columns, _ = rows.Columns()
-			return res, nil
-		}
-	}
-	if err := readRows(rows, res, limit); err != nil {
 		return nil, err
 	}
 	res.DurationMs = time.Since(start).Milliseconds()
@@ -227,20 +233,26 @@ func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, 
 	if len(stmts) == 0 {
 		return res
 	}
-	s.runStatements(ctx, t.tx, t.driver, script, stmts, res)
+	if i, msg := txControlError(stmts, t.driver); i > 0 {
+		res.Error, res.ErrorStmt, res.ErrorSQL = msg, i, stmts[i-1].SQL
+		res.ErrorFrom = utf16Offsets(script, []int{stmts[i-1].From})[0]
+		return res
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	t.setCancel(cancel)
+	defer func() { t.setCancel(nil); cancel() }()
+	s.runStatements(rctx, t.tx, t.driver, script, stmts, res)
 	if res.Error != "" {
 		t.stmts += max(res.ErrorStmt, 1)
 		t.failed = t.failed || t.driver == "postgres"
-		// Una cancelación puede dejar la conexión inservible: entonces el servidor ya revirtió la transacción.
-		pctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if t.conn.PingContext(pctx) != nil {
+		// Una cancelación o un corte pueden dejar la conexión inservible: entonces el servidor ya revirtió la transacción.
+		if !t.alive() {
 			s.mu.Lock()
 			if s.txs[tabID] == t {
 				delete(s.txs, tabID)
 			}
 			s.mu.Unlock()
-			_ = t.conn.Close()
+			t.release()
 			res.TxLost = true
 		}
 	} else {

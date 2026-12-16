@@ -406,9 +406,12 @@ class Workspace {
     }
     if (t.kind === 'query' && t.tx) {
       if (!(await this.confirmTxLoss([t], 'Si cierras la pestaña'))) return
+    }
+    // Primero se cancela lo que corre: el Rollback espera a que la consulta en curso termine.
+    if (t.kind === 'query' && (t.running || t.loadingMore)) api.cancel(t.queryId)
+    if (t.kind === 'query' && t.tx) {
       try { await api.rollback(t.id) } catch { /* ya no estaba abierta */ }
     }
-    if (t.kind === 'query' && t.running) api.cancel(t.queryId)
     const rest = this.tabsByProfile[p.id].filter((x) => x.id !== id)
     this.tabsByProfile[p.id] = rest
     if (rest.length === 0) this.currentTab[p.id] = ''
@@ -432,7 +435,7 @@ class Workspace {
   async run(text?: string, offset = 0) {
     const t = this.queryTab
     const p = this.active
-    if (!t || !p || t.running) return
+    if (!t || !p || t.running || t.loadingMore) return
     const q = text ?? t.sql
     if (!q.trim()) return
     // Se ejecuta en la base seleccionada; si es otra que la de la pestaña, la pestaña pasa a quedar vinculada a ella.

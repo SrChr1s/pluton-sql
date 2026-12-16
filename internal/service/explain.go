@@ -40,7 +40,9 @@ func (s *QueryService) Explain(queryID, tabID, profileID, database, sqlText stri
 	} else if t != nil {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		return ex.Explain(ctx, t.tx, stmt, analyze)
+		var plan *driver.Plan
+		err := t.guarded(ctx, func() (e error) { plan, e = ex.Explain(ctx, t.tx, stmt, analyze); return })
+		return plan, err
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,6 +22,132 @@ type txSession struct {
 	started  time.Time
 	stmts    int
 	failed   bool // PostgreSQL: tras un error la transacción queda abortada hasta el Rollback
+
+	cmu    sync.Mutex
+	cancel context.CancelFunc // cancela la ejecución en curso sobre esta transacción, si la hay
+}
+
+func (t *txSession) setCancel(c context.CancelFunc) {
+	t.cmu.Lock()
+	t.cancel = c
+	t.cmu.Unlock()
+}
+
+// cancelRun interrumpe la ejecución en curso (que tiene t.mu) para poder cerrar la transacción sin esperarla.
+func (t *txSession) cancelRun() {
+	t.cmu.Lock()
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.cmu.Unlock()
+}
+
+// release revierte y cierra la conexión de la transacción. Con una conexión muerta o un servidor que no
+// contesta no debe colgarse: se espera como mucho 3 s. El Rollback va antes del Close: un *sql.Conn con una
+// transacción viva no se puede cerrar (Close espera a que la transacción termine).
+func (t *txSession) release() {
+	done := make(chan struct{})
+	go func() {
+		_ = t.tx.Rollback()
+		_ = t.conn.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// alive dice si la conexión de la transacción sigue sirviendo tras un error. Se prueba con una sentencia
+// dentro de la propia transacción: *sql.Conn.PingContext se queda esperando para siempre mientras la
+// transacción sigue abierta si el servidor cerró la conexión. En PostgreSQL, una transacción abortada
+// contesta 25P02: la conexión vive.
+func (t *txSession) alive() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := t.tx.ExecContext(ctx, "SELECT 1")
+	return err == nil || (t.driver == "postgres" && strings.Contains(err.Error(), "25P02"))
+}
+
+// guarded ejecuta f dentro de un SAVEPOINT en PostgreSQL: un error en f (un EXPLAIN de algo que no existe, una
+// lectura que falla) no aborta la transacción del usuario. En los demás motores un error no la aborta.
+func (t *txSession) guarded(ctx context.Context, f func() error) error {
+	if t.driver != "postgres" {
+		return f()
+	}
+	if _, err := t.tx.ExecContext(ctx, "SAVEPOINT pluton_guard"); err != nil {
+		return err
+	}
+	if err := f(); err != nil {
+		rctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, e := t.tx.ExecContext(rctx, "ROLLBACK TO SAVEPOINT pluton_guard"); e != nil {
+			t.failed = true
+		}
+		return err
+	}
+	_, _ = t.tx.ExecContext(ctx, "RELEASE SAVEPOINT pluton_guard")
+	return nil
+}
+
+// txControlError devuelve el motivo si el script trae sentencias que cierran o reabren la transacción por su
+// cuenta: dentro del modo manual la app y el servidor dejarían de coincidir (el Rollback de la barra no
+// deshacería lo ya confirmado). Esas sentencias las hacen los botones Commit y Rollback.
+func txControlError(stmts []Stmt, drv string) (idx int, msg string) {
+	for i, st := range stmts {
+		w := sqlWords(st.SQL, drv)
+		if len(w) == 0 {
+			continue
+		}
+		at := func(k int) string {
+			if k < len(w) {
+				return w[k]
+			}
+			return ""
+		}
+		bad := ""
+		switch w[0] {
+		case "COMMIT", "ABORT":
+			bad = w[0]
+		case "END":
+			if drv == "postgres" {
+				bad = "END"
+			}
+		case "ROLLBACK":
+			named := at(1) == "TO" || (drv == "mssql" && (at(1) == "TRAN" || at(1) == "TRANSACTION") && at(2) != "") || at(1) == "PREPARED"
+			if !named {
+				bad = "ROLLBACK"
+			}
+		case "START":
+			if at(1) == "TRANSACTION" {
+				bad = "START TRANSACTION"
+			}
+		case "BEGIN":
+			switch drv {
+			case "mysql":
+				if at(1) != "NOT" {
+					bad = "BEGIN" // BEGIN confirma lo anterior; BEGIN NOT ATOMIC (MariaDB) es un bloque
+				}
+			case "mssql":
+				if at(1) == "TRAN" || at(1) == "TRANSACTION" || at(1) == "DISTRIBUTED" {
+					bad = "BEGIN TRAN"
+				}
+			case "sqlite":
+				bad = "BEGIN"
+			}
+		}
+		if bad == "" && drv == "mssql" {
+			for _, x := range w {
+				if x == "COMMIT" {
+					bad = "COMMIT"
+				}
+			}
+		}
+		if bad != "" {
+			return i + 1, "En modo manual no escribas " + bad + ": la transacción la cierran los botones Commit y Rollback de la barra. Quita esa sentencia del script."
+		}
+	}
+	return 0, ""
 }
 
 // TxState describe la transacción abierta de una pestaña.
@@ -81,8 +208,7 @@ func (s *QueryService) dropTx(tabID string, t *txSession) {
 		delete(s.txs, tabID)
 	}
 	s.mu.Unlock()
-	_ = t.tx.Rollback()
-	_ = t.conn.Close()
+	t.release()
 }
 
 // TxState dice si la pestaña tiene una transacción abierta y cuánto lleva en ella.
@@ -117,13 +243,23 @@ func (s *QueryService) finish(tabID string, commit bool) error {
 	if t == nil {
 		return errors.New("no hay una transacción abierta en esta pestaña")
 	}
+	if !commit {
+		t.cancelRun() // una consulta en curso tiene t.mu: sin cancelarla, el Rollback esperaría a que termine
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s.mu.Lock()
-	if s.txs[tabID] == t {
+	still := s.txs[tabID] == t
+	if still {
 		delete(s.txs, tabID)
 	}
 	s.mu.Unlock()
+	if !still { // la ejecución cancelada o fallida ya la dio por perdida
+		if commit {
+			return errors.New("la transacción ya no existe: el servidor la revirtió")
+		}
+		return nil
+	}
 	defer t.conn.Close()
 	if commit {
 		return t.tx.Commit()
@@ -148,16 +284,8 @@ func (s *QueryService) rollbackFor(profileID string, databases []string) {
 	}
 	s.mu.Unlock()
 	for _, t := range doomed {
-		done := make(chan struct{})
-		go func() {
-			_ = t.tx.Rollback()
-			_ = t.conn.Close()
-			close(done)
-		}()
-		select { // un servidor caído no debe colgar el cierre
-		case <-done:
-		case <-time.After(3 * time.Second):
-		}
+		t.cancelRun()
+		t.release() // un servidor caído no debe colgar el cierre
 	}
 }
 
