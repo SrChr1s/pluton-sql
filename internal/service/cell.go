@@ -57,8 +57,12 @@ func (s *DataService) cellBytes(ctx context.Context, req CellRequest) ([]byte, e
 	}
 	keys, _ := keyColumns(meta, d.Name())
 	var args []any
-	where, err := keyWhere(d, keys, req.Key, func(v any) string {
-		args = append(args, coerce(v))
+	types := map[string]string{}
+	for _, c := range meta {
+		types[c.Name] = c.Type
+	}
+	where, err := keyWhere(d, keys, req.Key, func(v any, col string) string {
+		args = append(args, bindValue(d.Name(), types[col], v))
 		return d.Param(len(args))
 	})
 	if err != nil {

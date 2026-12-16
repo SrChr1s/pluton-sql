@@ -172,9 +172,9 @@ func (s *DataService) Apply(ref TableRef, changes []Change) (*ApplyResult, error
 		return nil, errors.New("las vistas son de solo lectura")
 	}
 	keys, _ := keyColumns(meta, d.Name())
-	known := map[string]bool{}
+	known := map[string]string{} // columna → tipo
 	for _, c := range meta {
-		known[c.Name] = true
+		known[c.Name] = c.Type
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
@@ -268,7 +268,8 @@ func keyColumns(meta []driver.ColumnInfo, driverName string) (cols []string, has
 		return cols, true
 	}
 	for _, c := range meta {
-		if uncomparable.MatchString(c.Type) || (driverName == "mssql" && uncomparableTxt.MatchString(c.Type)) {
+		if uncomparable.MatchString(c.Type) || (driverName == "mssql" && uncomparableTxt.MatchString(c.Type)) ||
+			(driverName == "mysql" && strings.HasPrefix(strings.ToLower(c.Type), "bit")) { // el valor viaja como «0x…», no como número
 			continue
 		}
 		cols = append(cols, c.Name)
@@ -284,7 +285,16 @@ func orderClause(d driver.Dialect, meta []driver.ColumnInfo, orderBy string, des
 				if desc {
 					dir = "DESC"
 				}
-				return "ORDER BY " + d.Quote(orderBy) + " " + dir, nil
+				out := "ORDER BY " + d.Quote(orderBy) + " " + dir
+				if hasPK {
+					// Sin desempate, las filas con el mismo valor salen en cualquier orden y paginar repite unas y se salta otras.
+					for _, k := range keys {
+						if k != orderBy {
+							out += ", " + d.Quote(k)
+						}
+					}
+				}
+				return out, nil
 			}
 		}
 		return "", fmt.Errorf("no se puede ordenar: la columna %q no existe", orderBy)
@@ -320,8 +330,25 @@ func coerce(v any) any {
 	return v
 }
 
+var (
+	rfc3339 = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
+	dateish = regexp.MustCompile(`(?i)date|time`)
+)
+
+// bindValue prepara el valor de una columna para enviarlo como parámetro. Las fechas viajan a la interfaz como
+// texto RFC 3339 («…T…Z»), que MySQL no acepta al compararlas o escribirlas: se vuelven time.Time y el driver las
+// formatea como espera el servidor. Solo en columnas de fecha: un texto que parece una fecha en una columna de texto no se toca.
+func bindValue(drv, colType string, v any) any {
+	if s, ok := v.(string); ok && drv == "mysql" && rfc3339.MatchString(s) && dateish.MatchString(colType) {
+		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			return t
+		}
+	}
+	return coerce(v)
+}
+
 // keyWhere arma la condición que identifica una fila con los valores originales de sus columnas clave.
-func keyWhere(d driver.Dialect, keys []string, key map[string]any, param func(any) string) (string, error) {
+func keyWhere(d driver.Dialect, keys []string, key map[string]any, param func(any, string) string) (string, error) {
 	if len(keys) == 0 {
 		return "", errors.New("la tabla no tiene columnas con las que identificar una fila")
 	}
@@ -334,23 +361,23 @@ func keyWhere(d driver.Dialect, keys []string, key map[string]any, param func(an
 		if v == nil {
 			parts = append(parts, d.Quote(k)+" IS NULL")
 		} else {
-			parts = append(parts, d.Quote(k)+" = "+param(v))
+			parts = append(parts, d.Quote(k)+" = "+param(v, k))
 		}
 	}
 	return strings.Join(parts, " AND "), nil
 }
 
-func buildChange(d driver.Dialect, ref TableRef, c Change, keys []string, known map[string]bool) (string, []any, error) {
+func buildChange(d driver.Dialect, ref TableRef, c Change, keys []string, known map[string]string) (string, []any, error) {
 	tbl := qualified(d, ref)
 	var args []any
-	param := func(v any) string {
-		args = append(args, coerce(v))
+	param := func(v any, col string) string {
+		args = append(args, bindValue(d.Name(), known[col], v))
 		return d.Param(len(args))
 	}
 	valueCols := func() ([]string, error) {
 		names := make([]string, 0, len(c.Values))
 		for n := range c.Values {
-			if !known[n] {
+			if _, ok := known[n]; !ok {
 				return nil, fmt.Errorf("la columna %q no existe", n)
 			}
 			names = append(names, n)
@@ -371,7 +398,7 @@ func buildChange(d driver.Dialect, ref TableRef, c Change, keys []string, known 
 		}
 		sets := make([]string, len(names))
 		for i, n := range names {
-			sets[i] = d.Quote(n) + " = " + param(c.Values[n])
+			sets[i] = d.Quote(n) + " = " + param(c.Values[n], n)
 		}
 		w, err := where()
 		if err != nil {
@@ -393,7 +420,7 @@ func buildChange(d driver.Dialect, ref TableRef, c Change, keys []string, known 
 		ph := make([]string, len(names))
 		for i, n := range names {
 			cols[i] = d.Quote(n)
-			ph[i] = param(c.Values[n])
+			ph[i] = param(c.Values[n], n)
 		}
 		return fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", tbl, strings.Join(cols, ", "), strings.Join(ph, ", ")), args, nil
 	case "delete":
