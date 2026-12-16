@@ -173,6 +173,7 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 	}
 
 	guid := guidColumns(rows)
+	bin := binaryColumns(rows)
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
@@ -188,6 +189,7 @@ func (s *ExportService) Run(id string, req ExportRequest) (*ExportResult, error)
 				vals[i] = guidValue(vals[i])
 			}
 		}
+		markBinary(vals, bin)
 		if err := w.Row(vals); err != nil {
 			return fail(err)
 		}

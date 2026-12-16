@@ -39,6 +39,11 @@ func text(v any) (s string, ok bool) {
 
 func hexOf(b []byte) string { return hex.EncodeToString(b) }
 
+// Binary marca bytes de una columna binaria (bytea, blob, varbinary…). Sin la marca, unos bytes que por casualidad
+// son UTF-8 válido («0xDEAD») se tomarían por texto y se escribirían como cadena, que el motor no acepta para una
+// columna binaria o interpreta distinto (el bytea de PostgreSQL entiende las barras invertidas).
+type Binary []byte
+
 // dedupe hace únicos los nombres de columna (SELECT a.id, b.id): id, id_2, id_3…
 func dedupe(cols []string) []string {
 	used := make(map[string]bool, len(cols))
@@ -95,6 +100,8 @@ func csvCell(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return ""
+	case Binary:
+		return "0x" + hexOf(x)
 	case string:
 		return x
 	case []byte:
@@ -177,6 +184,8 @@ func marshalJSON(v any) ([]byte, error) {
 
 func jsonValue(v any) any {
 	switch x := v.(type) {
+	case Binary:
+		return "0x" + hexOf(x)
 	case []byte:
 		if s, ok := text(x); ok {
 			return s
@@ -290,6 +299,9 @@ func (s *sqlWriter) Begin(cols []string) error {
 
 // Literal devuelve el valor como literal SQL para el motor dado.
 func Literal(engine string, v any) string {
+	if b, ok := v.(Binary); ok {
+		return binaryLiteral(engine, b)
+	}
 	switch x := v.(type) {
 	case nil:
 		return "NULL"
@@ -335,17 +347,21 @@ func Literal(engine string, v any) string {
 		if s, ok := text(x); ok {
 			return stringLiteral(engine, s)
 		}
-		switch engine {
-		case "postgres":
-			return `'\x` + hexOf(x) + `'`
-		case "mssql":
-			return "0x" + hexOf(x)
-		}
-		return "X'" + hexOf(x) + "'"
+		return binaryLiteral(engine, x)
 	case string:
 		return stringLiteral(engine, x)
 	}
 	return stringLiteral(engine, fmt.Sprint(v))
+}
+
+func binaryLiteral(engine string, b []byte) string {
+	switch engine {
+	case "postgres":
+		return `'\x` + hexOf(b) + `'`
+	case "mssql":
+		return "0x" + hexOf(b)
+	}
+	return "X'" + hexOf(b) + "'"
 }
 
 func stringLiteral(engine, s string) string {

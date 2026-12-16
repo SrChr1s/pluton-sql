@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/SrChr1s/pluton-sql/internal/transfer"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -554,4 +556,29 @@ func guidValue(v any) any {
 		o += 2
 	}
 	return string(out[:])
+}
+
+var binaryTypeRe = regexp.MustCompile(`(?i)blob|binary|bytea|image|rowversion`)
+
+// binaryColumns marca las columnas binarias de un resultado.
+func binaryColumns(rows *sql.Rows) []bool {
+	cts, err := rows.ColumnTypes()
+	out := make([]bool, len(cts))
+	if err != nil {
+		return out
+	}
+	for i, ct := range cts {
+		out[i] = binaryTypeRe.MatchString(ct.DatabaseTypeName())
+	}
+	return out
+}
+
+// markBinary envuelve en transfer.Binary los bytes de las columnas binarias (y los uniqueidentifier en GUID),
+// para que exportar y los scripts no los confundan con texto.
+func markBinary(vals []any, bin []bool) {
+	for i, v := range vals {
+		if b, ok := v.([]byte); ok && bin[i] {
+			vals[i] = transfer.Binary(b)
+		}
+	}
 }

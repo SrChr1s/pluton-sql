@@ -155,16 +155,17 @@ func generateScript(ctx context.Context, db *sql.DB, d driver.Dialect, database 
 		g.header()
 	}
 
-	// DROP en orden inverso al de creación.
+	// DROP en orden inverso al de creación: vistas, tablas (con sus triggers) y, al final, las rutinas, que pueden
+	// estar en uso por un trigger o un valor por defecto y no se dejarían borrar antes.
 	if schemaOn && opt.IncludeDrop {
-		for i := len(routines) - 1; i >= 0; i-- {
-			g.emit(dropStmt(g.d, routines[i]))
-		}
 		for i := len(views) - 1; i >= 0; i-- {
 			g.emit(dropStmt(g.d, views[i]))
 		}
 		for i := len(ts) - 1; i >= 0; i-- {
 			g.emit(dropStmt(g.d, ts[i].obj))
+		}
+		for i := len(routines) - 1; i >= 0; i-- {
+			g.emit(dropStmt(g.d, routines[i]))
 		}
 	}
 
@@ -257,6 +258,20 @@ func generateScript(ctx context.Context, db *sql.DB, d driver.Dialect, database 
 			}
 			g.emitRoutine(def)
 			g.stats.Objects++
+		}
+		// Los triggers van al final: tras los datos (no se disparan al cargarlos) y tras las funciones que usan.
+		for _, t := range ts {
+			if t.err != nil || len(t.ts.Triggers) == 0 {
+				continue
+			}
+			g.comment("Triggers de", t.obj)
+			for _, tr := range t.ts.Triggers {
+				if g.engine == "mysql" {
+					g.emitRoutine(tr)
+				} else {
+					g.emit(strings.TrimRight(tr, ";") + ";")
+				}
+			}
 		}
 	}
 	if !opt.bare {
@@ -597,6 +612,7 @@ func (g *scriptGen) writeData(t *scriptTable, n, total int) error {
 	if err := w.Begin(names); err != nil {
 		return err
 	}
+	bin := binaryColumns(rows)
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
@@ -608,6 +624,7 @@ func (g *scriptGen) writeData(t *scriptTable, n, total int) error {
 		if scanErr = rows.Scan(ptrs...); scanErr != nil {
 			break
 		}
+		markBinary(vals, bin)
 		if err := w.Row(vals[hidden:]); err != nil {
 			return err
 		}
