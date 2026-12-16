@@ -65,18 +65,6 @@ func chaosCount(t *testing.T, db *sql.DB) int {
 	return n
 }
 
-// within ejecuta f y, si no termina en d, da el test por colgado (la goroutine queda huérfana).
-func within(t *testing.T, d time.Duration, what string, f func()) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() { defer close(done); f() }()
-	select {
-	case <-done:
-	case <-time.After(d):
-		t.Fatalf("BUG INTERBLOQUEO: %s no terminó en %v", what, d)
-	}
-}
-
 func forEngines(t *testing.T, f func(t *testing.T, e chaosEngine, q *QueryService, db, other *sql.DB)) {
 	for _, e := range chaosEngines {
 		t.Run(e.name, func(t *testing.T) {

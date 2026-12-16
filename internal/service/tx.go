@@ -20,11 +20,24 @@ type txSession struct {
 	database string
 	driver   string
 	started  time.Time
-	stmts    int
-	failed   bool // PostgreSQL: tras un error la transacción queda abortada hasta el Rollback
 
-	cmu    sync.Mutex
+	cmu    sync.Mutex         // protege lo de abajo: TxState lo lee mientras una ejecución tiene t.mu
+	stmts  int                // sentencias ejecutadas en la transacción
+	failed bool               // PostgreSQL: tras un error la transacción queda abortada hasta el Rollback
 	cancel context.CancelFunc // cancela la ejecución en curso sobre esta transacción, si la hay
+}
+
+func (t *txSession) addStmts(n int, failed bool) {
+	t.cmu.Lock()
+	t.stmts += n
+	t.failed = t.failed || failed
+	t.cmu.Unlock()
+}
+
+func (t *txSession) markFailed() {
+	t.cmu.Lock()
+	t.failed = true
+	t.cmu.Unlock()
 }
 
 func (t *txSession) setCancel(c context.CancelFunc) {
@@ -82,7 +95,7 @@ func (t *txSession) guarded(ctx context.Context, f func() error) error {
 		rctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if _, e := t.tx.ExecContext(rctx, "ROLLBACK TO SAVEPOINT pluton_guard"); e != nil {
-			t.failed = true
+			t.markFailed()
 		}
 		return err
 	}
@@ -227,6 +240,8 @@ func (s *QueryService) TxState(tabID string) TxState {
 	if t == nil {
 		return TxState{}
 	}
+	t.cmu.Lock()
+	defer t.cmu.Unlock()
 	return TxState{Active: true, Statements: t.stmts, StartedAt: t.started.UnixMilli(), Failed: t.failed}
 }
 
@@ -311,9 +326,6 @@ func contains(list []string, v string) bool {
 // scriptEffects mira qué dejaría un script en la conexión del pool: taint si cambia el estado de la sesión (SET,
 // USE, tablas temporales…) y openTx si termina con una transacción abierta por un BEGIN suyo.
 func scriptEffects(stmts []Stmt, drv string) (taint, openTx bool) {
-	if drv == "sqlite" { // las bases en memoria viven en la conexión: no se descarta ninguna
-		return false, false
-	}
 	for _, st := range stmts {
 		w := sqlWords(st.SQL, drv)
 		if len(w) == 0 {
@@ -327,19 +339,23 @@ func scriptEffects(stmts []Stmt, drv string) (taint, openTx bool) {
 		}
 		switch w[0] {
 		case "SET", "RESET", "USE", "PREPARE", "DISCARD", "LISTEN", "DEALLOCATE":
+			taint = drv != "sqlite"
+		case "PRAGMA": // PRAGMA x = v cambia la conexión (foreign_keys, por ejemplo); PRAGMA x solo lee
+			taint = taint || strings.Contains(st.SQL, "=")
+		case "ATTACH", "DETACH":
 			taint = true
 		case "CREATE":
 			if at(1) == "TEMP" || at(1) == "TEMPORARY" || at(2) == "TEMP" || at(2) == "TEMPORARY" {
 				taint = true
 			}
 		case "BEGIN":
-			if (drv == "mssql" && (at(1) == "TRAN" || at(1) == "TRANSACTION")) || drv == "postgres" || (drv == "mysql" && at(1) != "NOT") {
+			if (drv == "mssql" && (at(1) == "TRAN" || at(1) == "TRANSACTION")) || drv == "postgres" || (drv == "mysql" && at(1) != "NOT") || drv == "sqlite" {
 				openTx = true
 			}
 		case "START":
 			openTx = at(1) == "TRANSACTION"
 		case "COMMIT", "ABORT", "END":
-			if w[0] != "END" || drv == "postgres" {
+			if w[0] != "END" || drv == "postgres" || drv == "sqlite" {
 				openTx = false
 			}
 		case "ROLLBACK":

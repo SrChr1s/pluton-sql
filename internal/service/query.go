@@ -259,8 +259,7 @@ func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, 
 	defer func() { t.setCancel(nil); cancel() }()
 	s.runStatements(rctx, t.tx, t.driver, script, stmts, res)
 	if res.Error != "" {
-		t.stmts += max(res.ErrorStmt, 1)
-		t.failed = t.failed || t.driver == "postgres"
+		t.addStmts(max(res.ErrorStmt, 1), t.driver == "postgres")
 		// Una cancelación o un corte pueden dejar la conexión inservible: entonces el servidor ya revirtió la transacción.
 		if !t.alive() {
 			s.mu.Lock()
@@ -272,7 +271,7 @@ func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, 
 			res.TxLost = true
 		}
 	} else {
-		t.stmts += len(stmts)
+		t.addStmts(len(stmts), false)
 	}
 	return res
 }
