@@ -171,15 +171,23 @@ func TestImportCancelRollsBack(t *testing.T) {
 	p := csvFile(t, b.String())
 	done := make(chan *ImportResult, 1)
 	go func() { r, _ := s.Run("cancel", importReq(p, ImportMap{"nombre", 0}, ImportMap{"edad", 1})); done <- r }()
-	time.Sleep(300 * time.Millisecond)
-	s.Cancel("cancel")
-	select {
-	case r := <-done:
-		if r == nil || !r.Cancelled {
-			t.Fatalf("debía terminar cancelada: %+v", r)
+	// Cancelar en cuanto el trabajo exista (no tras un tiempo fijo: la importación por lotes es tan rápida que
+	// 400 000 filas pueden terminar antes). Cancel no hace nada mientras el trabajo no está registrado.
+	var r *ImportResult
+	var finished bool
+	for deadline := time.Now().Add(20 * time.Second); !finished && time.Now().Before(deadline); {
+		s.Cancel("cancel")
+		select {
+		case r = <-done:
+			finished = true
+		case <-time.After(time.Millisecond):
 		}
-	case <-time.After(20 * time.Second):
+	}
+	if !finished {
 		t.Fatal("la cancelación no cortó la importación")
+	}
+	if r == nil || !r.Cancelled {
+		t.Fatalf("debía terminar cancelada: %+v", r)
 	}
 	if n := rowCount(t, db, "destino"); n != 0 {
 		t.Errorf("cancelar debe revertir todo: quedaron %d filas", n)

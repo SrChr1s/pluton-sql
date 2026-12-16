@@ -89,6 +89,9 @@ func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error)
 
 	t, db, d, meta, err := openTable(ctx, s.pools, req.Table)
 	if err != nil {
+		if ctx.Err() != nil {
+			return &ImportResult{Cancelled: true}, nil
+		}
 		return nil, err
 	}
 	if t.Type == "view" {
@@ -168,11 +171,17 @@ func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error)
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
+		if ctx.Err() != nil {
+			return &ImportResult{Cancelled: true}, nil
+		}
 		return nil, err
 	}
 	defer func() { tx.Rollback() }() // no-op tras Commit
 	full, err := tx.PrepareContext(ctx, insertSQL(batchRows))
 	if err != nil {
+		if ctx.Err() != nil {
+			return &ImportResult{Cancelled: true}, nil
+		}
 		return nil, err
 	}
 	defer full.Close()
