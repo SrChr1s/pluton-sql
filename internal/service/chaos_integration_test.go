@@ -607,3 +607,19 @@ func TestChaosCompoundBodies(t *testing.T) {
 		}
 	})
 }
+
+// Un script rechazado por llevar COMMIT en modo manual no abre ninguna transacción.
+func TestChaosRejectedScriptOpensNoTx(t *testing.T) {
+	forEngines(t, func(t *testing.T, e chaosEngine, q *QueryService, db, other *sql.DB) {
+		res, err := q.Execute("q", "t", "p", "", "INSERT INTO chaos_t VALUES (1); COMMIT", true)
+		if err != nil || res.Error == "" || res.ErrorStmt != 2 {
+			t.Fatalf("debía rechazarse en la sentencia 2: %v %+v", err, res)
+		}
+		if q.TxState("t").Active {
+			t.Errorf("BUG el script rechazado abrió una transacción")
+		}
+		if n := chaosCount(t, other); n != 0 {
+			t.Errorf("BUG se ejecutó algo de un script rechazado: %d fila(s)", n)
+		}
+	})
+}

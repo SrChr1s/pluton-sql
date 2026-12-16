@@ -176,6 +176,15 @@ func (s *QueryService) Execute(queryID, tabID, profileID, database, sqlText stri
 	if err != nil {
 		return nil, err // no hubo ejecución: no se registra en el historial
 	}
+	// COMMIT/ROLLBACK escritos a mano se rechazan antes de abrir la transacción (o de tocar la que hay).
+	if tabID != "" && (manual || s.txOf(tabID) != nil) {
+		stmts := splitStatements(sqlText, d.Name())
+		if i, msg := txControlError(stmts, d.Name()); i > 0 {
+			res := &ExecResult{Results: []StmtResult{}, StmtTotal: len(stmts), Error: msg, ErrorStmt: i, ErrorSQL: stmts[i-1].SQL}
+			res.ErrorFrom = utf16Offsets(sqlText, []int{stmts[i-1].From})[0]
+			return res, nil
+		}
+	}
 	sess, err := s.txFor(ctx, tabID, profileID, database, manual, db, d.Name())
 	if err != nil {
 		return nil, err
@@ -243,11 +252,6 @@ func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, 
 	stmts := splitStatements(script, t.driver)
 	res.StmtTotal = len(stmts)
 	if len(stmts) == 0 {
-		return res
-	}
-	if i, msg := txControlError(stmts, t.driver); i > 0 {
-		res.Error, res.ErrorStmt, res.ErrorSQL = msg, i, stmts[i-1].SQL
-		res.ErrorFrom = utf16Offsets(script, []int{stmts[i-1].From})[0]
 		return res
 	}
 	rctx, cancel := context.WithCancel(ctx)
