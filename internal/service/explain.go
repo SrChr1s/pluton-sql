@@ -30,8 +30,7 @@ func (s *QueryService) Explain(queryID, tabID, profileID, database, sqlText stri
 	if d.Name() == "sqlite" {
 		analyze = false // SQLite no ejecuta para medir
 	}
-	writes := analyze && !isReadOnlySelect(stmt, d.Name())
-	if writes && d.Name() == "mysql" {
+	if analyze && d.Name() == "mysql" && !isReadOnlySelect(stmt, d.Name()) {
 		return nil, errors.New("MySQL y MariaDB solo analizan ejecutando la sentencia de verdad, y no se puede revertir con seguridad: usa el plan sin analizar")
 	}
 
@@ -49,7 +48,9 @@ func (s *QueryService) Explain(queryID, tabID, profileID, database, sqlText stri
 		return nil, err
 	}
 	defer conn.Close()
-	if !writes {
+	// Con ANALYZE la sentencia se ejecuta: en PostgreSQL y SQL Server siempre dentro de una transacción que se
+	// revierte. No basta con mirar si el texto «escribe»: un SELECT puede llamar a una función que sí lo hace.
+	if !analyze || (d.Name() != "postgres" && d.Name() != "mssql") {
 		return ex.Explain(ctx, conn, stmt, analyze)
 	}
 	tx, err := conn.BeginTx(ctx, nil)

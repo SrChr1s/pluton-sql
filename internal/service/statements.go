@@ -284,7 +284,9 @@ func sqlWords(s, drv string) []string {
 }
 
 // isReadOnlySelect dice si volver a ejecutar la sentencia es inocuo: empieza como una consulta y no
-// contiene INSERT, UPDATE, DELETE, MERGE ni INTO (una CTE de PostgreSQL puede escribir; SELECT … INTO crea una tabla).
+// contiene INSERT, UPDATE, DELETE, MERGE ni INTO (una CTE de PostgreSQL puede escribir; SELECT … INTO crea una tabla),
+// ni toma bloqueos (FOR SHARE) ni llama a funciones con efectos conocidas (nextval, advisory locks…). Una función de
+// usuario que escribe no se puede detectar leyendo el texto.
 func isReadOnlySelect(sql, drv string) bool {
 	words := sqlWords(sql, drv)
 	if len(words) == 0 {
@@ -297,7 +299,12 @@ func isReadOnlySelect(sql, drv string) bool {
 	}
 	for _, w := range words {
 		switch w {
-		case "INSERT", "UPDATE", "DELETE", "MERGE", "INTO":
+		case "INSERT", "UPDATE", "DELETE", "MERGE", "INTO",
+			"SHARE",                                                                                    // FOR SHARE, LOCK IN SHARE MODE: bloquean filas
+			"NEXTVAL", "SETVAL", "SET_CONFIG", "GET_LOCK", "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND": // funciones con efectos
+			return false
+		}
+		if strings.HasPrefix(w, "PG_ADVISORY") || strings.HasPrefix(w, "PG_TRY_ADVISORY") {
 			return false
 		}
 	}
