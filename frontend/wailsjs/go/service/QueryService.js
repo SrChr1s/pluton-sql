@@ -6,10 +6,26 @@ export function Cancel(arg1) {
   return window['go']['service']['QueryService']['Cancel'](arg1);
 }
 
-export function Execute(arg1, arg2, arg3, arg4) {
-  return window['go']['service']['QueryService']['Execute'](arg1, arg2, arg3, arg4);
+export function Commit(arg1) {
+  return window['go']['service']['QueryService']['Commit'](arg1);
 }
 
-export function FetchMore(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['service']['QueryService']['FetchMore'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function Execute(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['service']['QueryService']['Execute'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function FetchMore(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['service']['QueryService']['FetchMore'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+}
+
+export function OpenTxCount() {
+  return window['go']['service']['QueryService']['OpenTxCount']();
+}
+
+export function Rollback(arg1) {
+  return window['go']['service']['QueryService']['Rollback'](arg1);
+}
+
+export function TxState(arg1) {
+  return window['go']['service']['QueryService']['TxState'](arg1);
 }

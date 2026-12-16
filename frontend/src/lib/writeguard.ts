@@ -127,14 +127,14 @@ export async function confirmWrite(profileId: string, info: WriteInfo): Promise<
 }
 
 /** Confirmación para texto SQL libre (el editor). Una consulta de solo lectura no pregunta. */
-export async function confirmSql(profileId: string, database: string, sql: string): Promise<boolean> {
+export async function confirmSql(profileId: string, database: string, sql: string, opts: { manual?: boolean } = {}): Promise<boolean> {
   const stmts = writeStatements(sql)
   if (!stmts.length) return true
   const total = stmts.length
   return confirmWrite(profileId, {
     action: plural(total, 'Ejecutar una sentencia que modifica', `Ejecutar ${total} sentencias que modifican`),
     database,
-    lines: summarize(stmts),
+    lines: [...summarize(stmts), ...(opts.manual ? ['Transacción manual: no se confirma hasta que pulses Commit, y puedes revertirla con Rollback.'] : [])],
     detail: sql.trim().slice(0, 600) + (sql.trim().length > 600 ? '…' : ''),
     destructive: stmts.some((s) => s.destructive),
     confirmLabel: 'Ejecutar',

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/SrChr1s/pluton-sql/internal/config"
 	"github.com/SrChr1s/pluton-sql/internal/history"
 	"github.com/SrChr1s/pluton-sql/internal/service"
 	"github.com/SrChr1s/pluton-sql/internal/session"
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App agrupa los servicios expuestos al frontend.
@@ -73,3 +75,20 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(context.Context) { a.sess.CloseAll() }
+
+// beforeClose avisa si se va a salir con transacciones abiertas (se revertirían). true = no salir.
+func (a *App) beforeClose(ctx context.Context) bool {
+	n := a.Query.OpenTxCount()
+	if n == 0 {
+		return false
+	}
+	msg := "Hay una transacción abierta sin confirmar. Si sales, se revertirá."
+	if n > 1 {
+		msg = fmt.Sprintf("Hay %d transacciones abiertas sin confirmar. Si sales, se revertirán.", n)
+	}
+	res, err := wruntime.MessageDialog(ctx, wruntime.MessageDialogOptions{
+		Type: wruntime.QuestionDialog, Title: "Transacciones abiertas", Message: msg,
+		Buttons: []string{"Salir", "Cancelar"}, DefaultButton: "Cancelar", CancelButton: "Cancelar",
+	})
+	return err == nil && res != "Salir"
+}

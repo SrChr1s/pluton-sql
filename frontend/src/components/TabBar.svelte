@@ -79,6 +79,7 @@
       {/if}
       <span class="title">{tabLabel(t)}</span>
       {#if ws.databases.length > 1}<span class="tdb" title="Base de datos de esta pestaña">{ws.dbOf(t)}</span>{/if}
+      {#if t.kind === 'query' && t.tx}<span class="txdot" title="Transacción abierta sin confirmar"></span>{/if}
       {#if t.kind === 'query' && ws.isDirty(t)}<span class="pend" title="Cambios sin guardar en {t.filePath}"></span>{/if}
       {#if t.kind === 'table' && t.state.pending > 0}<span class="pend" title="{changes(t.state.pending)} sin aplicar"></span>{/if}
       <button class="ghost icon close" aria-label="Cerrar pestaña" onclick={(e) => { e.stopPropagation(); ws.close(t.id) }}>
@@ -124,6 +125,7 @@
   .side { align-self: center; flex: none; margin: 0 4px; color: var(--muted); }
   .kind { display: inline-flex; color: var(--muted); }
   .tab.sel .kind { color: var(--accent); }
+  .txdot { width: 7px; height: 7px; border-radius: 2px; background: var(--warn); flex: none; }
   .pend { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
   @keyframes pulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .dot.running { animation: none; } }

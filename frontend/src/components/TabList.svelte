@@ -50,6 +50,7 @@
         <span class="ic"><Icon name={kindIcon(t)} size={13} /></span>
         <span class="lbl">{tabLabel(t)}</span>
         {#if ws.databases.length > 1}<span class="db">{ws.dbOf(t)}</span>{/if}
+        {#if t.kind === 'query' && t.tx}<span class="txdot" title="Transacción abierta sin confirmar"></span>{/if}
         {#if (t.kind === 'query' && ws.isDirty(t)) || (t.kind === 'table' && t.state.pending > 0)}<span class="pend" title="Cambios sin guardar"></span>{/if}
       </div>
     {:else}
@@ -70,6 +71,7 @@
   .ic { display: inline-flex; color: var(--muted); }
   .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .db { flex: none; font-size: var(--fs-xs); color: var(--muted); }
+  .txdot { width: 7px; height: 7px; border-radius: 2px; background: var(--warn); flex: none; }
   .pend { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
   .none { margin: 0; padding: 10px 8px; color: var(--muted); }
 </style>

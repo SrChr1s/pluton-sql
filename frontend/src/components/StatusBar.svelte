@@ -7,6 +7,7 @@
   import { describeConn } from '../lib/env'
   import { rows, changes } from '../lib/plural'
   import { shownResult, summary } from '../lib/results'
+  import { txLabel } from '../lib/tx'
 
   const q = $derived(ws.queryTab)
   const shown = $derived(q ? shownResult(q.exec, q.resultIdx) : null)
@@ -20,6 +21,14 @@
   const hostName = $derived(!ws.active ? '' : ws.active.driver === 'sqlite' ? (ws.active.filePath.split(/[\\/]/).pop() ?? ws.active.filePath) : ws.active.host || ws.active.name)
 
   let menuOpen = $state(false)
+  // Reloj para el tiempo de la transacción abierta.
+  let now = $state(Date.now())
+  $effect(() => {
+    if (!q?.tx) return
+    now = Date.now()
+    const h = setInterval(() => (now = Date.now()), 15000)
+    return () => clearInterval(h)
+  })
 
   function exportQuery() {
     if (!q || !ws.active) return
@@ -55,6 +64,7 @@
       <span>Sin datos</span>
     {/if}
     <span class="grow"></span>
+    {#if q?.tx}<span class="tx" class:bad={q.tx.failed} title="Los cambios no se guardan hasta pulsar Commit">{txLabel(q.tx, now)}</span>{/if}
     <span class="ver" title="Versión instalada de Plutón SQL">v{__APP_VERSION__}</span>
     {#if q}
       <button class="ghost" title="Exportar el resultado a CSV, JSON o INSERT (se vuelve a ejecutar y se exportan todas las filas)" disabled={!shown?.result.isQuery} onclick={exportQuery}>
@@ -77,6 +87,8 @@
   /* Sin conexión no hay botón que aporte el margen (.left no lleva padding): hace falta uno propio, y mayor para librar la esquina redondeada de la ventana. */
   .left > .name { padding: 0 16px; }
   .err { color: var(--danger); font-weight: 500; }
+  .tx { color: var(--warn); font-weight: 500; }
+  .tx.bad { color: var(--danger); }
   .grow { flex: 1; }
   .drv { font-weight: 500; color: var(--accent); }
   .ver { color: var(--accent); font-variant-numeric: tabular-nums; }

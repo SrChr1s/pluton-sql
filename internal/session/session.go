@@ -23,6 +23,19 @@ type Manager struct {
 	store *config.Store
 	mu    sync.Mutex
 	pools map[string]entry
+	// beforeClose se llama antes de cerrar pools, para soltar lo que los use (p. ej. transacciones abiertas).
+	// profileID == "" son todos los perfiles; databases vacío son todas las bases del perfil (si no, las
+	// que se cierran, con "" para la base por defecto del perfil).
+	beforeClose func(profileID string, databases []string)
+}
+
+// SetCloseHook registra la función que se llama antes de cerrar pools, fuera de m.mu.
+func (m *Manager) SetCloseHook(fn func(profileID string, databases []string)) { m.beforeClose = fn }
+
+func (m *Manager) notifyClose(profileID string, databases ...string) {
+	if m.beforeClose != nil {
+		m.beforeClose(profileID, databases)
+	}
 }
 
 func NewManager(store *config.Store) *Manager {
@@ -83,6 +96,7 @@ func Open(ctx context.Context, p config.ConnectionProfile, password, database st
 
 // Close cierra todos los pools de un perfil (p. ej. tras editarlo o borrarlo).
 func (m *Manager) Close(profileID string) {
+	m.notifyClose(profileID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	prefix := profileID + "\x00"
@@ -97,11 +111,16 @@ func (m *Manager) Close(profileID string) {
 // CloseDatabase cierra solo el pool de una base de datos del perfil. Si es la base por
 // defecto del perfil, cierra también el pool sin nombre (que apunta a ella).
 func (m *Manager) CloseDatabase(profileID, database string) {
+	dbs := []string{database}
+	if p, err := m.store.Get(profileID); err == nil && database != "" && database == p.Database {
+		dbs = append(dbs, "")
+	}
+	m.notifyClose(profileID, dbs...)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	keys := []string{key(profileID, database)}
-	if p, err := m.store.Get(profileID); err == nil && database != "" && database == p.Database {
-		keys = append(keys, key(profileID, ""))
+	keys := make([]string, len(dbs))
+	for i, d := range dbs {
+		keys[i] = key(profileID, d)
 	}
 	for _, k := range keys {
 		if e, ok := m.pools[k]; ok {
@@ -113,6 +132,7 @@ func (m *Manager) CloseDatabase(profileID, database string) {
 
 // CloseAll cierra todos los pools.
 func (m *Manager) CloseAll() {
+	m.notifyClose("")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, e := range m.pools {

@@ -1,6 +1,6 @@
 import { setProfileLookup, confirmSql } from './writeguard'
 import { explainError, errorPosition, lineCol, type ErrorPos } from './errors'
-import { api, errMsg, type Profile, type Routine, type ExecResult, type Workspace as WorkspaceInfo } from './api'
+import { api, errMsg, type Profile, type Routine, type ExecResult, type TxState, type Workspace as WorkspaceInfo } from './api'
 import { defaultResultIdx, changesSchema, shownResult, MESSAGES, MAX_LOAD_ROWS } from './results'
 import { TableState, type TableLocation } from './table.svelte'
 import { DiagramState } from './diagram.svelte'
@@ -26,6 +26,10 @@ export type QueryTab = {
   running: boolean
   /** Trayendo más filas del resultado visible. */
   loadingMore: boolean
+  /** Modo manual: las sentencias van en una transacción que no se confirma hasta pulsar Commit. */
+  manual: boolean
+  /** La transacción abierta de la pestaña (null si no hay). */
+  tx: TxState | null
   queryId: string
   /** Archivo .sql asociado ('' = consulta sin archivo). savedSql es lo último guardado/abierto, para detectar cambios. */
   filePath: string
@@ -267,6 +271,9 @@ class Workspace {
     const p = this.active
     if (!p) return
     if (p.driver === 'sqlite') return this.disconnect()
+    const open = this.txTabs(p.id, database)
+    if (!(await this.confirmTxLoss(open, 'Si desconectas esa base de datos'))) return
+    for (const t of open) t.tx = null
     await api.disconnectDatabase(p.id, database)
     delete this.openDbs[`${p.id}|${database}`]
     if (this.treeDbs[p.id] === database) this.treeDbs[p.id] = ''
@@ -321,7 +328,10 @@ class Workspace {
   async disconnect() {
     const p = this.active
     if (!p) return
+    const open = this.txTabs(p.id)
+    if (!(await this.confirmTxLoss(open, 'Si desconectas'))) return
     this.active = null
+    for (const t of open) t.tx = null
     for (const k of Object.keys(this.indexes)) if (k.startsWith(`${p.id}|`)) delete this.indexes[k]
     for (const k of Object.keys(this.openDbs)) if (k.startsWith(`${p.id}|`)) delete this.openDbs[k]
     delete this.treeDbs[p.id]
@@ -360,7 +370,7 @@ class Workspace {
       title: opts.title ?? this.freeTitle(),
       sql: opts.sql ?? '',
       database: opts.database ?? this.treeDb,
-      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, queryId: '',
+      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, queryId: '',
       filePath: '', savedSql: '', crlf: false, lastSql: '',
     })
   }
@@ -391,6 +401,10 @@ class Workspace {
       })
       if (!ok) return
     }
+    if (t.kind === 'query' && t.tx) {
+      if (!(await this.confirmTxLoss([t], 'Si cierras la pestaña'))) return
+      try { await api.rollback(t.id) } catch { /* ya no estaba abierta */ }
+    }
     if (t.kind === 'query' && t.running) api.cancel(t.queryId)
     const rest = this.tabsByProfile[p.id].filter((x) => x.id !== id)
     this.tabsByProfile[p.id] = rest
@@ -420,7 +434,7 @@ class Workspace {
     if (!q.trim()) return
     // Se ejecuta en la base seleccionada; si es otra que la de la pestaña, la pestaña pasa a quedar vinculada a ella.
     const db = this.treeDb || t.database
-    if (!(await confirmSql(p.id, db, q))) return
+    if (!(await confirmSql(p.id, db, q, { manual: t.manual }))) return
     if (t.running) return // otra ejecución arrancó mientras se confirmaba
     if (db !== t.database) void this.ensureIndex(db)
     t.database = db
@@ -431,9 +445,10 @@ class Workspace {
     t.errorPos = null
     t.queryId = crypto.randomUUID()
     const before = t.sql
+    if (t.tx) await this.checkTx(t)
     try {
       // Prototipo nulo: Svelte no envuelve en proxies reactivos las filas del resultado (miles de celdas).
-      const exec = await api.execute(t.queryId, p.id, t.database, q)
+      const exec = await api.execute(t.queryId, t.id, p.id, t.database, q, t.manual)
       t.exec = Object.assign(Object.create(null), exec)
       t.resultIdx = defaultResultIdx(exec)
       t.lastSql = q
@@ -441,12 +456,14 @@ class Workspace {
       // Si se editó el texto mientras corría, la posición ya no sirve.
       t.errorPos = exec.error && t.sql === before ? errorSpan(t.sql, exec, text === undefined ? 0 : offset) : null
       if (exec.results.some((r) => changesSchema(r.sql))) this.invalidateIndex() // la estructura pudo cambiar
+      if (exec.txLost) ui.toast('Se perdió la conexión de la transacción: el servidor la revirtió.', 'err')
     } catch (e) {
       // No hubo ejecución (p. ej. no se pudo conectar).
       t.error = errMsg(e)
       t.exec = null
       t.errorPos = null
     }
+    await this.syncTx(t)
     t.running = false
     this.historyVersion++
   }
@@ -454,6 +471,58 @@ class Workspace {
   cancel() {
     const t = this.queryTab
     if (t?.running || t?.loadingMore) api.cancel(t.queryId)
+  }
+
+  /** Lee del servidor si la pestaña tiene una transacción abierta. */
+  private async syncTx(t: QueryTab) {
+    try {
+      const st = await api.txState(t.id)
+      t.tx = st.active ? st : null
+    } catch { /* sin respuesta: se deja como estaba */ }
+  }
+
+  /** La transacción pudo cerrarse sin que la pestaña se enterara (se cerró o se editó la conexión). */
+  private async checkTx(t: QueryTab) {
+    await this.syncTx(t)
+    if (!t.tx) ui.toast('La transacción anterior se revirtió porque se cerró la conexión.', 'err')
+  }
+
+  /** Cambia entre modo automático (cada ejecución se confirma sola) y manual. */
+  setManual(t: QueryTab, on: boolean) {
+    if (!on && t.tx) {
+      ui.toast('Confirma o revierte la transacción abierta antes de volver al modo automático.', 'err')
+      return
+    }
+    t.manual = on
+    if (on && this.active?.driver === 'mysql') ui.toast('Modo manual. En MySQL, CREATE, ALTER o DROP confirman la transacción implícitamente.')
+  }
+
+  /** Confirma (commit) o revierte (rollback) la transacción abierta de la pestaña. */
+  async endTx(t: QueryTab | null = this.queryTab, commit: boolean) {
+    if (!t?.tx || t.running) return
+    try {
+      await (commit ? api.commit(t.id) : api.rollback(t.id))
+      ui.toast(commit ? 'Transacción confirmada.' : 'Transacción revertida.')
+    } catch (e) {
+      ui.toast(`${commit ? 'No se pudo confirmar' : 'No se pudo revertir'} la transacción: ${errMsg(e)}`, 'err')
+    }
+    await this.syncTx(t)
+  }
+
+  /** Pestañas de consulta con una transacción abierta en la conexión (y, si se indica, en esa base de datos). */
+  private txTabs(profileId: string, database?: string): QueryTab[] {
+    return (this.tabsByProfile[profileId] ?? []).filter((t): t is QueryTab => t.kind === 'query' && !!t.tx && (database === undefined || t.database === database))
+  }
+
+  /** Pregunta antes de cerrar algo que revertiría estas transacciones. true = seguir. */
+  private async confirmTxLoss(tabs: QueryTab[], what: string): Promise<boolean> {
+    if (!tabs.length) return true
+    const names = tabs.map((t) => t.title).join(', ')
+    return ui.confirm({
+      title: tabs.length === 1 ? 'Transacción abierta' : `${tabs.length} transacciones abiertas`,
+      message: `${names}: ${tabs.length === 1 ? 'tiene una transacción' : 'tienen transacciones'} sin confirmar. ${what}, se revertirá${tabs.length === 1 ? '' : 'n'}.`,
+      confirmLabel: 'Revertir y continuar', danger: true,
+    })
   }
 
   /** Trae más filas del resultado visible (si all, hasta el tope) y las añade a la rejilla. */
@@ -467,7 +536,7 @@ class Workspace {
     t.loadingMore = true
     t.queryId = crypto.randomUUID()
     try {
-      const more = await api.fetchMore(t.queryId, p.id, t.database, sr.sql, have, all ? MAX_LOAD_ROWS - have : 1000)
+      const more = await api.fetchMore(t.queryId, t.id, p.id, t.database, sr.sql, have, all ? MAX_LOAD_ROWS - have : 1000)
       if (t.exec) {
         // exec no es reactivo por dentro (miles de celdas): se sustituye por una copia con el resultado ampliado.
         const grown = { ...sr, reloadable: more.truncated, result: { ...sr.result, rows: sr.result.rows.concat(more.rows), truncated: more.truncated } }
@@ -663,7 +732,7 @@ class Workspace {
       const raw = JSON.parse(saved) as Pick<QueryTab, 'title' | 'sql' | 'database' | 'filePath' | 'savedSql' | 'crlf'>[]
       return raw.map((r): QueryTab => ({
         kind: 'query', id: crypto.randomUUID(), title: r.title, sql: r.sql, database: '', bound: false, // se entra siempre a la base del perfil, no a la última usada
-        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, queryId: '',
+        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, queryId: '',
         filePath: r.filePath ?? '', savedSql: r.savedSql ?? '', crlf: r.crlf ?? false, lastSql: '',
       }))
     } catch {

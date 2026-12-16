@@ -53,9 +53,10 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 8, G: 7, B: 15, A: 1},
 		// ProgramName es el app_id en Wayland: debe coincidir con el .desktop (pluton-sql.desktop) para que
 		// el lanzador y la barra de tareas muestren el icono y agrupen la ventana.
-		Linux:      &linux.Options{Icon: icon, ProgramName: "pluton-sql"},
-		OnStartup:  app.startup,
-		OnShutdown: app.shutdown,
+		Linux:         &linux.Options{Icon: icon, ProgramName: "pluton-sql"},
+		OnStartup:     app.startup,
+		OnShutdown:    app.shutdown,
+		OnBeforeClose: app.beforeClose,
 		Bind: []interface{}{
 			app.Connections,
 			app.Workspaces,

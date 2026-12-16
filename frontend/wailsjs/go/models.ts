@@ -528,6 +528,7 @@ export namespace service {
 	    errorFrom: number;
 	    stmtTotal: number;
 	    durationMs: number;
+	    txLost: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ExecResult(source);
@@ -542,6 +543,7 @@ export namespace service {
 	        this.errorFrom = source["errorFrom"];
 	        this.stmtTotal = source["stmtTotal"];
 	        this.durationMs = source["durationMs"];
+	        this.txLost = source["txLost"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1177,6 +1179,24 @@ export namespace service {
 		    }
 		    return a;
 		}
+	}
+	export class TxState {
+	    active: boolean;
+	    statements: number;
+	    startedAt: number;
+	    failed: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TxState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.active = source["active"];
+	        this.statements = source["statements"];
+	        this.startedAt = source["startedAt"];
+	        this.failed = source["failed"];
+	    }
 	}
 
 }

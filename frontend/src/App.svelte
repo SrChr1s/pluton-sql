@@ -154,6 +154,13 @@
               <button class="ghost" title="Abrir un script .sql (Ctrl+O)" onclick={() => ws.openFile()}><Icon name="folder" size={14} /> Abrir</button>
               <button title={q.filePath ? `Guardar en ${q.filePath} (Ctrl+S)` : 'Guardar como archivo .sql (Ctrl+S)'} onclick={() => ws.saveFile(q)}>Guardar</button>
               {#if q.filePath}<button class="ghost" title="Guardar como… (Ctrl+Shift+S)" onclick={() => ws.saveFile(q, true)}>Guardar como…</button>{/if}
+              <button class="ghost mode" class:manual={q.manual} aria-pressed={q.manual} disabled={q.running}
+                title={q.manual ? 'Modo manual: las sentencias van en una transacción que no se confirma hasta pulsar Commit. Pulsa para volver al modo automático.' : 'Modo automático: cada ejecución se confirma sola. Pulsa para usar una transacción manual (Commit y Rollback).'}
+                onclick={() => ws.setManual(q, !q.manual)}>{q.manual ? 'Manual' : 'Auto'}</button>
+              {#if q.tx}
+                <button class="ghost" title="Revierte la transacción: se descartan todos sus cambios" disabled={q.running} onclick={() => ws.endTx(q, false)}>Rollback</button>
+                <button class="commit" title="Confirma la transacción: los cambios quedan guardados" disabled={q.running} onclick={() => ws.endTx(q, true)}>Commit</button>
+              {/if}
               <button class="ghost" title="Dar formato al SQL: la selección o todo el texto (Ctrl+Shift+F)" onclick={() => editor?.format()}>Formatear</button>
               {#if q.running}
                 <button onclick={() => ws.cancel()}><Icon name="stop" size={12} /> Cancelar</button>
@@ -212,6 +219,9 @@
   .fab { position: absolute; right: 18px; bottom: 10px; display: flex; gap: 8px; z-index: 3; }
   .fab button { background: var(--surface-2); }
   .fab button.ghost { background: transparent; }
+  .fab button.mode { border: 1px solid var(--border); }
+  .fab button.mode.manual { color: var(--warn); border-color: var(--warn); }
+  .fab button.commit { background: var(--ok); color: var(--accent-fg); border-color: var(--ok); font-weight: 600; }
   .fab button.run { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
   .fab button.run:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
   .hsplit { height: 5px; margin: -2px 0; cursor: row-resize; position: relative; z-index: 5; background: transparent; }

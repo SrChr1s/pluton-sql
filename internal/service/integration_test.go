@@ -829,7 +829,7 @@ func TestIntegrationExecuteScripts(t *testing.T) {
 			q := NewQueryService(fakePools{db, d}, nil)
 			exec := func(script string) *ExecResult {
 				t.Helper()
-				res, err := q.Execute("q", "p", "", script)
+				res, err := q.Execute("q", "", "p", "", script, false)
 				if err != nil || res.Error != "" {
 					t.Fatalf("%q: %v %+v", script, err, res)
 				}
@@ -869,12 +869,106 @@ func TestIntegrationExecuteScripts(t *testing.T) {
 			if tc.name == "mssql" {
 				failing = "SELECT 1\nGO\nSELECT * FROM no_such_table_xyz\nGO\nSELECT 3"
 			}
-			res, err := q.Execute("q", "p", "", failing)
+			res, err := q.Execute("q", "", "p", "", failing, false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if res.Error == "" || res.ErrorStmt != 2 || len(res.Results) != 1 || res.ErrorFrom != strings.Index(failing, "SELECT * FROM") {
 				t.Errorf("error en la 2ª: %+v", res)
+			}
+		})
+	}
+}
+
+// Transacciones manuales por pestaña contra motores reales.
+func TestIntegrationManualTransactions(t *testing.T) {
+	cases := []struct {
+		name string
+		p    config.ConnectionProfile
+		ddl  string
+	}{
+		{"postgres", config.ConnectionProfile{Driver: "postgres", Host: "127.0.0.1", Port: 15432, User: "pluton", Database: "pluton", SSLMode: "disable"}, `CREATE TABLE tx_t (id int PRIMARY KEY)`},
+		{"mysql", config.ConnectionProfile{Driver: "mysql", Host: "127.0.0.1", Port: 13306, User: "pluton", Database: "pluton"}, `CREATE TABLE tx_t (id INT PRIMARY KEY) ENGINE=InnoDB`},
+		{"mssql", config.ConnectionProfile{Driver: "mssql", Host: "127.0.0.1", Port: 11433, User: "sa", Database: "master"}, `CREATE TABLE tx_t (id INT PRIMARY KEY)`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			db, d := openOrSkip(t, ctx, tc.name, tc.p)
+			defer db.Close()
+			db.Exec(`DROP TABLE IF EXISTS tx_t`)
+			defer db.Exec(`DROP TABLE IF EXISTS tx_t`)
+			if _, err := db.Exec(tc.ddl); err != nil {
+				t.Fatal(err)
+			}
+			q := NewQueryService(fakePools{db, d}, nil)
+			rows := func(tab string) string {
+				t.Helper()
+				res, err := q.Execute("q", tab, "p", "", "SELECT count(*) FROM tx_t", false)
+				if err != nil || res.Error != "" {
+					t.Fatalf("%v %+v", err, res)
+				}
+				return fmt.Sprint(res.Results[0].Result.Rows[0][0])
+			}
+
+			// Rollback: lo escrito en la transacción no queda, y desde fuera no se ve antes del Commit.
+			if res, err := q.Execute("q", "t1", "p", "", "INSERT INTO tx_t VALUES (1); INSERT INTO tx_t VALUES (2)", true); err != nil || res.Error != "" {
+				t.Fatalf("%v %+v", err, res)
+			}
+			if got := rows("t1"); got != "2" {
+				t.Errorf("dentro de la transacción: %s filas, want 2", got)
+			}
+			if tc.name != "mssql" { // SQL Server bloquea la lectura de filas sin confirmar (READ COMMITTED sin snapshot)
+				if got := rows(""); got != "0" {
+					t.Errorf("fuera de la transacción: %s filas, want 0", got)
+				}
+			}
+			if err := q.Rollback("t1"); err != nil {
+				t.Fatal(err)
+			}
+			if got := rows(""); got != "0" {
+				t.Errorf("tras el Rollback: %s filas, want 0", got)
+			}
+
+			// Commit.
+			if _, err := q.Execute("q", "t1", "p", "", "INSERT INTO tx_t VALUES (3)", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := q.Commit("t1"); err != nil {
+				t.Fatal(err)
+			}
+			if got := rows(""); got != "1" {
+				t.Errorf("tras el Commit: %s filas, want 1", got)
+			}
+
+			// Un error: PostgreSQL deja la transacción abortada; los demás la mantienen.
+			q.Execute("q", "t2", "p", "", "INSERT INTO tx_t VALUES (4)", true)
+			res, err := q.Execute("q", "t2", "p", "", "INSERT INTO tx_t VALUES (3)", true) // clave duplicada
+			if err != nil || res.Error == "" || res.TxLost {
+				t.Fatalf("la clave duplicada debía fallar sin perder la transacción: %v %+v", err, res)
+			}
+			if st := q.TxState("t2"); !st.Active || st.Failed != (tc.name == "postgres") {
+				t.Errorf("estado tras el error: %+v", st)
+			}
+			if err := q.Rollback("t2"); err != nil {
+				t.Fatal(err)
+			}
+			if got := rows(""); got != "1" {
+				t.Errorf("el Rollback tras el error debe descartar el INSERT previo: %s filas", got)
+			}
+
+			// Cerrar la conexión con una transacción abierta la revierte sin colgarse.
+			q.Execute("q", "t3", "p", "", "INSERT INTO tx_t VALUES (5)", true)
+			done := make(chan struct{})
+			go func() { q.rollbackFor("p", nil); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("rollbackFor se colgó")
+			}
+			if got := rows(""); got != "1" {
+				t.Errorf("tras cerrar: %s filas, want 1", got)
 			}
 		})
 	}

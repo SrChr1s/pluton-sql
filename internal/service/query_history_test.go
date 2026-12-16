@@ -24,13 +24,13 @@ func TestQueryServiceRecordsHistory(t *testing.T) {
 	r := &fakeRecorder{}
 	q := NewQueryService(fakePools{db, mustDialect(t)}, r)
 
-	if _, err := q.Execute("q1", "p", "main", "SELECT * FROM items WHERE id <= 3"); err != nil {
+	if _, err := q.Execute("q1", "", "p", "main", "SELECT * FROM items WHERE id <= 3", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.Execute("q2", "p", "main", "UPDATE items SET qty = 9 WHERE id <= 4"); err != nil {
+	if _, err := q.Execute("q2", "", "p", "main", "UPDATE items SET qty = 9 WHERE id <= 4", false); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := q.Execute("q3", "p", "main", "SELEC mal"); err != nil || res.Error == "" {
+	if res, err := q.Execute("q3", "", "p", "main", "SELEC mal", false); err != nil || res.Error == "" {
 		t.Fatalf("el SQL inválido debía fallar dentro del resultado: %v %+v", err, res)
 	}
 	if len(r.got) != 3 {
@@ -50,7 +50,7 @@ func TestQueryServiceRecordsHistory(t *testing.T) {
 func TestQueryServiceWorksWithoutRecorder(t *testing.T) {
 	_, db := newData(t)
 	q := NewQueryService(fakePools{db, mustDialect(t)}, nil)
-	res, err := q.Execute("q", "p", "", "SELECT 1")
+	res, err := q.Execute("q", "", "p", "", "SELECT 1", false)
 	if err != nil || len(res.Results) != 1 || len(res.Results[0].Result.Rows) != 1 {
 		t.Errorf("sin Recorder debe funcionar igual: %v %+v", err, res)
 	}
@@ -62,7 +62,7 @@ func TestExecuteRunsEachStatement(t *testing.T) {
 	q := NewQueryService(fakePools{db, mustDialect(t)}, r)
 
 	script := "SELECT id FROM items WHERE id <= 2;\nUPDATE items SET qty = 1 WHERE id <= 3;\n  SELECT 'é;' AS x; SELECT 3"
-	res, err := q.Execute("q", "p", "", script)
+	res, err := q.Execute("q", "", "p", "", script, false)
 	if err != nil || res.Error != "" {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -94,7 +94,7 @@ func TestExecuteKeepsResultsBeforeTheError(t *testing.T) {
 	q := NewQueryService(fakePools{db, mustDialect(t)}, r)
 
 	script := "SELECT 1;\nSELEC mal;\nSELECT 3"
-	res, err := q.Execute("q", "p", "", script)
+	res, err := q.Execute("q", "", "p", "", script, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestExecuteSharesOneConnection(t *testing.T) {
 	_, db := newData(t)
 	q := NewQueryService(fakePools{db, mustDialect(t)}, nil)
 	// Las tablas temporales viven en la conexión: solo se ven si todo el script usa la misma.
-	res, err := q.Execute("q", "p", "", "CREATE TEMP TABLE tmp (a INT); INSERT INTO tmp VALUES (7); SELECT a FROM tmp")
+	res, err := q.Execute("q", "", "p", "", "CREATE TEMP TABLE tmp (a INT); INSERT INTO tmp VALUES (7); SELECT a FROM tmp", false)
 	if err != nil || res.Error != "" || len(res.Results) != 3 {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -125,7 +125,7 @@ func TestExecuteSharesOneConnection(t *testing.T) {
 func TestExecuteOmitsRowsPastTheLimit(t *testing.T) {
 	_, db := newData(t)
 	q := NewQueryService(fakePools{db, mustDialect(t)}, nil)
-	res, err := q.Execute("q", "p", "", strings.Repeat("SELECT 1;", maxKeptResults+3))
+	res, err := q.Execute("q", "", "p", "", strings.Repeat("SELECT 1;", maxKeptResults+3), false)
 	if err != nil || res.Error != "" || len(res.Results) != maxKeptResults+3 {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -151,7 +151,7 @@ func bigTable(t *testing.T, n int) (*QueryService, *sql.DB) {
 
 func TestFetchMorePagesThroughAResult(t *testing.T) {
 	q, _ := bigTable(t, 2500)
-	res, err := q.Execute("q", "p", "", "SELECT n FROM big ORDER BY n")
+	res, err := q.Execute("q", "", "p", "", "SELECT n FROM big ORDER BY n", false)
 	if err != nil || res.Error != "" {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -160,14 +160,14 @@ func TestFetchMorePagesThroughAResult(t *testing.T) {
 		t.Fatalf("el primer tramo debe quedar truncado y recargable: %+v", first.Reloadable)
 	}
 
-	more, err := q.FetchMore("f1", "p", "", first.SQL, 1000, 1000)
+	more, err := q.FetchMore("f1", "", "p", "", first.SQL, 1000, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(more.Rows) != 1000 || !more.Truncated || more.Rows[0][0] != int64(1001) || more.Rows[999][0] != int64(2000) {
 		t.Errorf("segundo tramo: %d filas, truncado=%v, primera=%v", len(more.Rows), more.Truncated, more.Rows[0][0])
 	}
-	last, err := q.FetchMore("f2", "p", "", first.SQL, 2000, 1000)
+	last, err := q.FetchMore("f2", "", "p", "", first.SQL, 2000, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestFetchMorePagesThroughAResult(t *testing.T) {
 		t.Errorf("columnas: %v", last.Columns)
 	}
 	// Más allá del final: vacío, sin error.
-	if end, err := q.FetchMore("f3", "p", "", first.SQL, 5000, 1000); err != nil || len(end.Rows) != 0 {
+	if end, err := q.FetchMore("f3", "", "p", "", first.SQL, 5000, 1000); err != nil || len(end.Rows) != 0 {
 		t.Errorf("después del final: %v %+v", err, end)
 	}
 }
@@ -186,7 +186,7 @@ func TestFetchMorePagesThroughAResult(t *testing.T) {
 func TestFetchMoreRefusesWrites(t *testing.T) {
 	q, db := bigTable(t, 10)
 	for _, sqlText := range []string{"DELETE FROM big", "SELECT 1; SELECT 2", "UPDATE big SET n = 0"} {
-		if _, err := q.FetchMore("f", "p", "", sqlText, 0, 10); err == nil {
+		if _, err := q.FetchMore("f", "", "p", "", sqlText, 0, 10); err == nil {
 			t.Errorf("%q debía rechazarse", sqlText)
 		}
 	}
@@ -195,17 +195,17 @@ func TestFetchMoreRefusesWrites(t *testing.T) {
 	if n != 10 {
 		t.Errorf("no debe haber escrito nada: %d filas", n)
 	}
-	if _, err := q.FetchMore("f", "p", "", "SELECT n FROM big", MaxLoadRows, 1); err == nil {
+	if _, err := q.FetchMore("f", "", "p", "", "SELECT n FROM big", MaxLoadRows, 1); err == nil {
 		t.Error("más allá del tope de filas debe fallar")
 	}
-	if _, err := q.FetchMore("f", "p", "", "SELECT n FROM big", -1, 10); err == nil {
+	if _, err := q.FetchMore("f", "", "p", "", "SELECT n FROM big", -1, 10); err == nil {
 		t.Error("un desplazamiento negativo debe fallar")
 	}
 }
 
 func TestReloadableOnlyForTruncatedReadOnly(t *testing.T) {
 	q, _ := bigTable(t, 1500)
-	res, _ := q.Execute("q", "p", "", "SELECT n FROM big; SELECT 1; INSERT INTO big SELECT n FROM big")
+	res, _ := q.Execute("q", "", "p", "", "SELECT n FROM big; SELECT 1; INSERT INTO big SELECT n FROM big", false)
 	if len(res.Results) != 3 || !res.Results[0].Reloadable || res.Results[1].Reloadable || res.Results[2].Reloadable {
 		t.Errorf("reloadable: %+v", res.Results)
 	}

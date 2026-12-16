@@ -56,6 +56,8 @@ type ExecResult struct {
 	ErrorFrom  int    `json:"errorFrom"`
 	StmtTotal  int    `json:"stmtTotal"`
 	DurationMs int64  `json:"durationMs"`
+	// TxLost: se perdió la conexión de la transacción abierta, y el servidor la revirtió.
+	TxLost bool `json:"txLost"`
 }
 
 // Recorder registra cada ejecución (lo implementa el historial). Es opcional.
@@ -68,10 +70,18 @@ type QueryService struct {
 	rec     Recorder
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+	txs     map[string]*txSession // transacción abierta por pestaña (modo manual)
 }
 
 func NewQueryService(pools Pools, rec Recorder) *QueryService {
-	return &QueryService{pools: pools, rec: rec, running: map[string]context.CancelFunc{}}
+	s := &QueryService{pools: pools, rec: rec, running: map[string]context.CancelFunc{}, txs: map[string]*txSession{}}
+	// Al cerrar los pools de una conexión, sus transacciones abiertas se revierten antes.
+	if h, ok := pools.(interface {
+		SetCloseHook(func(profileID string, databases []string))
+	}); ok {
+		h.SetCloseHook(s.rollbackFor)
+	}
+	return s
 }
 
 // track registra queryID para poder cancelarlo con Cancel; done lo libera.
@@ -91,7 +101,7 @@ func (s *QueryService) track(queryID string) (context.Context, func()) {
 // FetchMore devuelve hasta limit filas de sqlText a partir de la fila offset. No guarda un cursor abierto
 // en el servidor: vuelve a ejecutar la sentencia y descarta las offset primeras, así no retiene conexiones
 // ni bloqueos. Por eso solo acepta una consulta de solo lectura. El total de filas de un resultado no pasa de MaxLoadRows.
-func (s *QueryService) FetchMore(queryID, profileID, database, sqlText string, offset, limit int) (*QueryResult, error) {
+func (s *QueryService) FetchMore(queryID, tabID, profileID, database, sqlText string, offset, limit int) (*QueryResult, error) {
 	if offset < 0 || limit < 1 {
 		return nil, errors.New("rango de filas no válido")
 	}
@@ -110,12 +120,21 @@ func (s *QueryService) FetchMore(queryID, profileID, database, sqlText string, o
 		return nil, errors.New("solo se pueden cargar más filas de una consulta de solo lectura (un SELECT)")
 	}
 	start := time.Now()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return nil, err
+	var q querier
+	if t := s.txOf(tabID); t != nil && t.profile == profileID && t.database == database {
+		// La pestaña tiene una transacción abierta: se lee dentro de ella, para ver sus cambios.
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		q = t.tx
+	} else {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer conn.Close()
+		q = conn
 	}
-	defer conn.Close()
-	rows, err := conn.QueryContext(ctx, stmts[0].SQL)
+	rows, err := q.QueryContext(ctx, stmts[0].SQL)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +157,9 @@ func (s *QueryService) FetchMore(queryID, profileID, database, sqlText string, o
 }
 
 // Execute ejecuta sqlText, que puede traer varias sentencias. queryID lo elige el frontend para poder cancelar.
-func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*ExecResult, error) {
+// tabID identifica la pestaña: con manual, o si la pestaña ya tiene una transacción abierta, se ejecuta dentro de
+// ella (la primera vez se abre) y no se confirma hasta Commit.
+func (s *QueryService) Execute(queryID, tabID, profileID, database, sqlText string, manual bool) (*ExecResult, error) {
 	ctx, done := s.track(queryID)
 	defer done()
 
@@ -146,8 +167,17 @@ func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*E
 	if err != nil {
 		return nil, err // no hubo ejecución: no se registra en el historial
 	}
+	sess, err := s.txFor(ctx, tabID, profileID, database, manual, db, d.Name())
+	if err != nil {
+		return nil, err
+	}
 	start := time.Now()
-	res := s.runScript(ctx, db, d.Name(), sqlText)
+	var res *ExecResult
+	if sess != nil {
+		res = s.runInTx(ctx, tabID, sess, sqlText)
+	} else {
+		res = s.runScript(ctx, db, d.Name(), sqlText)
+	}
 	res.DurationMs = time.Since(start).Milliseconds()
 	if s.rec != nil {
 		var rows int64
@@ -178,18 +208,54 @@ func (s *QueryService) runScript(ctx context.Context, db *sql.DB, drv, script st
 	if len(stmts) == 0 {
 		return res
 	}
-	froms := make([]int, len(stmts))
-	for i, st := range stmts {
-		froms[i] = st.From
-	}
-	pos := utf16Offsets(script, froms)
-
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		res.Error = err.Error()
 		return res
 	}
 	defer conn.Close() // al devolverla al pool, el driver de SQL Server reinicia la sesión (vuelve a la base original)
+	return s.runStatements(ctx, conn, drv, script, stmts, res)
+}
+
+// runInTx ejecuta el script dentro de la transacción de la pestaña.
+func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, script string) *ExecResult {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	res := &ExecResult{Results: []StmtResult{}}
+	stmts := splitStatements(script, t.driver)
+	res.StmtTotal = len(stmts)
+	if len(stmts) == 0 {
+		return res
+	}
+	s.runStatements(ctx, t.tx, t.driver, script, stmts, res)
+	if res.Error != "" {
+		t.stmts += max(res.ErrorStmt, 1)
+		t.failed = t.failed || t.driver == "postgres"
+		// Una cancelación puede dejar la conexión inservible: entonces el servidor ya revirtió la transacción.
+		pctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if t.conn.PingContext(pctx) != nil {
+			s.mu.Lock()
+			if s.txs[tabID] == t {
+				delete(s.txs, tabID)
+			}
+			s.mu.Unlock()
+			_ = t.conn.Close()
+			res.TxLost = true
+		}
+	} else {
+		t.stmts += len(stmts)
+	}
+	return res
+}
+
+// runStatements ejecuta las sentencias en orden sobre q y rellena res. Se detiene en la primera que falla.
+func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script string, stmts []Stmt, res *ExecResult) *ExecResult {
+	froms := make([]int, len(stmts))
+	for i, st := range stmts {
+		froms[i] = st.From
+	}
+	pos := utf16Offsets(script, froms)
 
 	kept := 0
 	keep := func() bool {
@@ -202,7 +268,7 @@ func (s *QueryService) runScript(ctx context.Context, db *sql.DB, drv, script st
 	for i, st := range stmts {
 		for n := 0; n < max(st.Count, 1); n++ {
 			t0 := time.Now()
-			rs, err := s.run(ctx, conn, st.SQL, drv == "mssql", keep)
+			rs, err := s.run(ctx, q, st.SQL, drv == "mssql", keep)
 			if err != nil {
 				res.Error, res.ErrorStmt, res.ErrorSQL, res.ErrorFrom = err.Error(), i+1, st.SQL, pos[i]
 				return res
