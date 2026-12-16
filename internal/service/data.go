@@ -114,7 +114,7 @@ func (s *DataService) Page(req PageRequest) (*TablePage, error) {
 	}
 	defer rows.Close()
 	res := &QueryResult{Columns: []string{}, Rows: [][]any{}}
-	if err := readRows(rows, res, limit); err != nil {
+	if err := readRows(rows, res, limit, 0); err != nil {
 		return nil, err
 	}
 	res.Columns = res.Columns[hidden:] // columnas auxiliares de la paginación (p. ej. __rn en SQL Server)

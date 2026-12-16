@@ -66,7 +66,7 @@ func TestIntegrationReadRows(t *testing.T) {
 			}
 			defer rows.Close()
 			res := &QueryResult{Columns: []string{}, Rows: [][]any{}}
-			if err := readRows(rows, res, 1); err != nil {
+			if err := readRows(rows, res, 1, 0); err != nil {
 				t.Fatal(err)
 			}
 			t.Logf("columnas=%v truncado=%v", res.Columns, res.Truncated)

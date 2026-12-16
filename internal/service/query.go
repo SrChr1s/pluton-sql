@@ -139,7 +139,7 @@ func (s *QueryService) FetchMore(queryID, tabID, profileID, database, sqlText st
 				return res, nil
 			}
 		}
-		if err := readRows(rows, res, limit); err != nil {
+		if err := readRows(rows, res, limit, maxCellBytes); err != nil {
 			return nil, err
 		}
 		return res, nil
@@ -336,7 +336,7 @@ func (s *QueryService) run(ctx context.Context, db querier, sqlText, drv string,
 		// Sin columnas no hay filas: un CALL o un lote que solo ejecutó sentencias no produce resultado.
 		if len(cols) > 0 {
 			if keep() {
-				if err := readRows(rows, &res, DefaultRowLimit); err != nil {
+				if err := readRows(rows, &res, DefaultRowLimit, maxCellBytes); err != nil {
 					return nil, err
 				}
 			} else {
@@ -373,7 +373,12 @@ func (s *QueryService) Cancel(queryID string) {
 	}
 }
 
-func readRows(rows *sql.Rows, res *QueryResult, limit int) error {
+// maxCellBytes es lo que se envía de una celda de texto en el resultado de una consulta: una celda de decenas de MB
+// congela la interfaz (y multiplicada por 1000 filas, la memoria). Los resultados de una consulta no se editan; para
+// ver el valor completo está el visor de celda y exportar. maxCell <= 0 no recorta (el editor de datos necesita el valor entero).
+const maxCellBytes = 1 << 20
+
+func readRows(rows *sql.Rows, res *QueryResult, limit, maxCell int) error {
 	cols, err := rows.Columns()
 	if err != nil {
 		return err
@@ -393,7 +398,7 @@ func readRows(rows *sql.Rows, res *QueryResult, limit int) error {
 			return err
 		}
 		for i, v := range vals {
-			vals[i] = normalize(v)
+			vals[i] = capCell(normalize(v), maxCell)
 		}
 		res.Rows = append(res.Rows, vals)
 	}
@@ -488,4 +493,17 @@ func mayReturnRows(q, drv string) bool {
 		}
 	}
 	return false
+}
+
+// capCell recorta un texto que pasa de max bytes (por un límite de carácter, sin partir uno) y dice cuánto era.
+func capCell(v any, max int) any {
+	str, ok := v.(string)
+	if !ok || max <= 0 || len(str) <= max {
+		return v
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(str[cut]) {
+		cut--
+	}
+	return str[:cut] + "… (recortado: " + itoa(int64(len(str))) + " bytes en total)"
 }
