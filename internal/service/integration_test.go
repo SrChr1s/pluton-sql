@@ -794,3 +794,88 @@ func TestIntegrationColumnComments(t *testing.T) {
 		})
 	}
 }
+
+// Scripts de varias sentencias contra motores reales: un resultado por sentencia, una sola conexión
+// para toda la ejecución y los resultados previos al error se conservan.
+func TestIntegrationExecuteScripts(t *testing.T) {
+	cases := []struct {
+		name      string
+		p         config.ConnectionProfile
+		setScript string // un SET cuyo efecto debe verse en la sentencia siguiente
+		setWant   any
+		tmpScript string
+		bodies    string // script con un cuerpo que contiene «;» (PostgreSQL: $$; MySQL: DELIMITER)
+		bodyCount int
+	}{
+		{"postgres", config.ConnectionProfile{Driver: "postgres", Host: "127.0.0.1", Port: 15432, User: "pluton", Database: "pluton", SSLMode: "disable"},
+			"SET search_path TO pg_catalog; SELECT current_schema()", "pg_catalog",
+			"CREATE TEMP TABLE sc_tmp (a int); INSERT INTO sc_tmp VALUES (7); SELECT a FROM sc_tmp",
+			"DO $$ BEGIN PERFORM 1; PERFORM 2; END $$; SELECT 1", 2},
+		{"mysql", config.ConnectionProfile{Driver: "mysql", Host: "127.0.0.1", Port: 13306, User: "pluton", Database: "pluton"},
+			"SET @sc = 5; SELECT @sc", int64(5),
+			"CREATE TEMPORARY TABLE sc_tmp (a INT); INSERT INTO sc_tmp VALUES (7); SELECT a FROM sc_tmp",
+			"DROP PROCEDURE IF EXISTS sc_p;\nDELIMITER //\nCREATE PROCEDURE sc_p() BEGIN SELECT 41; SELECT 42; END//\nDELIMITER ;\nDROP PROCEDURE sc_p", 3},
+		{"mssql", config.ConnectionProfile{Driver: "mssql", Host: "127.0.0.1", Port: 11433, User: "sa", Database: "master"},
+			"SELECT 1 AS a; SELECT 2 AS a", int64(2),
+			"CREATE TABLE #sc_tmp (a INT)\nGO\nINSERT INTO #sc_tmp VALUES (7)\nGO\nSELECT a FROM #sc_tmp",
+			"SELECT 1\nGO 2", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			db, d := openOrSkip(t, ctx, tc.name, tc.p)
+			defer db.Close()
+			q := NewQueryService(fakePools{db, d}, nil)
+			exec := func(script string) *ExecResult {
+				t.Helper()
+				res, err := q.Execute("q", "p", "", script)
+				if err != nil || res.Error != "" {
+					t.Fatalf("%q: %v %+v", script, err, res)
+				}
+				return res
+			}
+			lastValue := func(res *ExecResult) any {
+				r := res.Results[len(res.Results)-1].Result
+				if !r.IsQuery || len(r.Rows) != 1 {
+					t.Fatalf("el último resultado debía ser una fila: %+v", r)
+				}
+				return r.Rows[0][0]
+			}
+
+			// Dos SELECT, dos resultados (en SQL Server, dentro del mismo lote).
+			res := exec("SELECT 1 AS a; SELECT 2 AS b")
+			if len(res.Results) != 2 || res.Results[0].Result.Columns[0] != "a" || res.Results[1].Result.Columns[0] != "b" {
+				t.Errorf("dos SELECT: %+v", res.Results)
+			}
+
+			// Un SET (o variable de sesión) sigue vigente en la sentencia siguiente: misma conexión.
+			if got := lastValue(exec(tc.setScript)); fmt.Sprint(got) != fmt.Sprint(tc.setWant) {
+				t.Errorf("SET: %v (%T), want %v", got, got, tc.setWant)
+			}
+
+			// Una tabla temporal creada y usada en el mismo script.
+			if got := lastValue(exec(tc.tmpScript)); fmt.Sprint(got) != "7" {
+				t.Errorf("tabla temporal: %v (%T)", got, got)
+			}
+
+			// Un «;» dentro de un cuerpo no parte la sentencia.
+			if res := exec(tc.bodies); len(res.Results) != tc.bodyCount {
+				t.Errorf("cuerpos: %d resultados, want %d: %+v", len(res.Results), tc.bodyCount, res.Results)
+			}
+
+			// Un error en la segunda sentencia conserva la primera y no ejecuta la tercera.
+			failing := "SELECT 1;\nSELECT * FROM no_such_table_xyz;\nSELECT 3"
+			if tc.name == "mssql" {
+				failing = "SELECT 1\nGO\nSELECT * FROM no_such_table_xyz\nGO\nSELECT 3"
+			}
+			res, err := q.Execute("q", "p", "", failing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Error == "" || res.ErrorStmt != 2 || len(res.Results) != 1 || res.ErrorFrom != strings.Index(failing, "SELECT * FROM") {
+				t.Errorf("error en la 2ª: %+v", res)
+			}
+		})
+	}
+}

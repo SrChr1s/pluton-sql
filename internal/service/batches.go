@@ -10,6 +10,7 @@ import (
 type batch struct {
 	sql   string
 	count int
+	from  int // desplazamiento en bytes del lote dentro del script
 }
 
 var goLine = regexp.MustCompile(`(?i)^\s*GO(?:\s+(\d+))?\s*(?:--.*)?$`)
@@ -20,9 +21,10 @@ var goLine = regexp.MustCompile(`(?i)^\s*GO(?:\s+(\d+))?\s*(?:--.*)?$`)
 func splitGoBatches(script string) []batch {
 	var out []batch
 	var cur strings.Builder
+	pos, curFrom := 0, 0 // pos: inicio de la línea que se procesa; curFrom: inicio del lote en curso
 	flush := func(count int) {
 		if strings.TrimSpace(cur.String()) != "" {
-			out = append(out, batch{sql: cur.String(), count: count})
+			out = append(out, batch{sql: cur.String(), count: count, from: curFrom})
 		}
 		cur.Reset()
 	}
@@ -37,9 +39,14 @@ func splitGoBatches(script string) []batch {
 					n, _ = strconv.Atoi(m[1])
 				}
 				flush(max(n, 1))
+				pos += len(line)
 				continue
 			}
 		}
+		if cur.Len() == 0 {
+			curFrom = pos
+		}
+		pos += len(line)
 		cur.WriteString(line)
 		// Actualiza el estado léxico con esta línea.
 		for i := 0; i < len(line); i++ {

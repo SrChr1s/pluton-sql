@@ -6,7 +6,7 @@
   import TabBar from './components/TabBar.svelte'
   import StatusBar from './components/StatusBar.svelte'
   import QueryEditor from './components/QueryEditor.svelte'
-  import ResultGrid from './components/ResultGrid.svelte'
+  import ResultTabs from './components/ResultTabs.svelte'
   import TableView from './components/TableView.svelte'
   import DiagramView from './components/DiagramView.svelte'
   import ConnectionForm from './components/ConnectionForm.svelte'
@@ -148,7 +148,7 @@
         <div class="work">
           <div class="editor" style:height="{editorPct}%">
             {#key q.id}
-              <QueryEditor bind:this={editor} bind:value={q.sql} driver={ws.active.driver} index={ws.indexFor(q.database)} errorAt={q.errorPos} onrun={(text) => ws.run(text)} />
+              <QueryEditor bind:this={editor} bind:value={q.sql} driver={ws.active.driver} index={ws.indexFor(q.database)} errorAt={q.errorPos} onrun={(text, offset) => ws.run(text, offset)} />
             {/key}
             <div class="fab">
               <button class="ghost" title="Abrir un script .sql (Ctrl+O)" onclick={() => ws.openFile()}><Icon name="folder" size={14} /> Abrir</button>
@@ -162,7 +162,7 @@
             </div>
           </div>
           <div class="hsplit" role="separator" aria-orientation="horizontal" aria-label="Redimensionar editor" onpointerdown={(e) => drag(e, 'y')}></div>
-          <div class="results"><ResultGrid result={q.result} error={q.error} errorPos={q.errorPos} running={q.running} onjump={() => editor?.goto()} /></div>
+          <div class="results"><ResultTabs exec={q.exec} error={q.error} errorPos={q.errorPos} running={q.running} bind:idx={q.resultIdx} onjump={() => editor?.goto()} /></div>
         </div>
       {:else if ws.dataTab}
         {#key ws.dataTab.id}<TableView tab={ws.dataTab} />{/key}

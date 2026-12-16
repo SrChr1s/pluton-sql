@@ -1,6 +1,7 @@
 import { setProfileLookup, confirmSql } from './writeguard'
 import { explainError, errorPosition, lineCol, type ErrorPos } from './errors'
-import { api, errMsg, type Profile, type Routine, type QueryResult, type Workspace as WorkspaceInfo } from './api'
+import { api, errMsg, type Profile, type Routine, type ExecResult, type Workspace as WorkspaceInfo } from './api'
+import { defaultResultIdx, changesSchema, MESSAGES } from './results'
 import { TableState, type TableLocation } from './table.svelte'
 import { DiagramState } from './diagram.svelte'
 import { quoteIdent } from './sql'
@@ -15,7 +16,10 @@ export type QueryTab = {
   database: string
   /** Ya se ejecutó: queda vinculada a `database` hasta que se vuelva a ejecutar sobre otra base. */
   bound: boolean
-  result: QueryResult | null
+  /** Lo que produjo la última ejecución: un resultado por sentencia del script. */
+  exec: ExecResult | null
+  /** Pestaña de resultados que se ve: posición en exec.results, o MESSAGES. */
+  resultIdx: number
   error: string
   /** Dónde falló el SQL, como posición en el texto del editor (null si no se sabe o el texto cambió). */
   errorPos: ErrorPos | null
@@ -64,6 +68,23 @@ function readRecent(): string[] {
 export function selectFrom(driver: string, schema: string, table: string, limit = 100): string {
   const name = (schema ? quoteIdent(driver, schema) + '.' : '') + quoteIdent(driver, table)
   return driver === 'mssql' ? `SELECT TOP ${limit} * FROM ${name};` : `SELECT * FROM ${name} LIMIT ${limit};`
+}
+
+/**
+ * Dónde falló un script, como posición en el texto del editor. `offset` es dónde empieza lo ejecutado
+ * dentro del editor (distinto de 0 si se ejecutó una selección). Si el error no cita nada localizable pero el
+ * script tiene varias sentencias, se marca la primera línea de la que falló.
+ */
+function errorSpan(doc: string, exec: ExecResult, offset: number): ErrorPos | null {
+  if (!exec.errorSql) return null
+  const base = offset + exec.errorFrom
+  const local = errorPosition(explainError(exec.error), exec.errorSql)
+  let from: number, to: number
+  if (local) { from = base + local.from; to = base + local.to }
+  else if (exec.stmtTotal > 1) { from = base; to = base + Math.max(1, exec.errorSql.split('\n')[0].trimEnd().length) }
+  else return null
+  if (to > doc.length) return null
+  return { from, to, ...lineCol(doc, from) }
 }
 
 class Workspace {
@@ -337,7 +358,7 @@ class Workspace {
       title: opts.title ?? this.freeTitle(),
       sql: opts.sql ?? '',
       database: opts.database ?? this.treeDb,
-      bound: false, result: null, error: '', errorPos: null, running: false, queryId: '',
+      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, queryId: '',
       filePath: '', savedSql: '', crlf: false, lastSql: '',
     })
   }
@@ -388,7 +409,8 @@ class Workspace {
     if (t) this.select(t.id)
   }
 
-  async run(text?: string) {
+  /** Ejecuta `text` (una selección) o todo el script. `offset` es dónde empieza `text` dentro del editor. */
+  async run(text?: string, offset = 0) {
     const t = this.queryTab
     const p = this.active
     if (!t || !p || t.running) return
@@ -406,18 +428,22 @@ class Workspace {
     t.error = ''
     t.errorPos = null
     t.queryId = crypto.randomUUID()
+    const before = t.sql
     try {
       // Prototipo nulo: Svelte no envuelve en proxies reactivos las filas del resultado (miles de celdas).
-      t.result = Object.assign(Object.create(null), await api.execute(t.queryId, p.id, t.database, q))
+      const exec = await api.execute(t.queryId, p.id, t.database, q)
+      t.exec = Object.assign(Object.create(null), exec)
+      t.resultIdx = defaultResultIdx(exec)
       t.lastSql = q
-      if (/^\s*(?:--[^\n]*\n\s*)*(CREATE|ALTER|DROP|RENAME)\b/i.test(q)) this.invalidateIndex() // la estructura pudo cambiar
+      t.error = exec.error
+      // Si se editó el texto mientras corría, la posición ya no sirve.
+      t.errorPos = exec.error && t.sql === before ? errorSpan(t.sql, exec, text === undefined ? 0 : offset) : null
+      if (exec.results.some((r) => changesSchema(r.sql))) this.invalidateIndex() // la estructura pudo cambiar
     } catch (e) {
+      // No hubo ejecución (p. ej. no se pudo conectar).
       t.error = errMsg(e)
-      t.result = null
-      // La posición es relativa a lo que se ejecutó: si fue una selección, se traslada al texto completo del editor.
-      const pos = errorPosition(explainError(t.error), q)
-      const shift = q === t.sql ? 0 : t.sql.indexOf(q)
-      t.errorPos = pos && shift >= 0 ? { from: pos.from + shift, to: pos.to + shift, ...lineCol(t.sql, pos.from + shift) } : null
+      t.exec = null
+      t.errorPos = null
     }
     t.running = false
     this.historyVersion++
@@ -612,7 +638,7 @@ class Workspace {
       const raw = JSON.parse(saved) as Pick<QueryTab, 'title' | 'sql' | 'database' | 'filePath' | 'savedSql' | 'crlf'>[]
       return raw.map((r): QueryTab => ({
         kind: 'query', id: crypto.randomUUID(), title: r.title, sql: r.sql, database: '', bound: false, // se entra siempre a la base del perfil, no a la última usada
-        result: null, error: '', errorPos: null, running: false, queryId: '',
+        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, queryId: '',
         filePath: r.filePath ?? '', savedSql: r.savedSql ?? '', crlf: r.crlf ?? false, lastSql: '',
       }))
     } catch {

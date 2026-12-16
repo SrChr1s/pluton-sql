@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -23,6 +22,32 @@ type QueryResult struct {
 	Truncated    bool     `json:"truncated"`
 	DurationMs   int64    `json:"durationMs"`
 	IsQuery      bool     `json:"isQuery"`
+	// Omitted: devuelve filas, pero el script superó maxKeptResults y estas no se enviaron.
+	Omitted bool `json:"omitted"`
+}
+
+// maxKeptResults es cuántos conjuntos de filas de un mismo script se envían a la interfaz.
+const maxKeptResults = 20
+
+// StmtResult es el resultado de una sentencia de un script.
+type StmtResult struct {
+	SQL    string      `json:"sql"`
+	From   int         `json:"from"` // posición de la sentencia en el texto ejecutado, en unidades UTF-16
+	Result QueryResult `json:"result"`
+}
+
+// ExecResult agrupa lo que produjo un script. Un fallo no descarta lo ya ejecutado: Error va aquí dentro
+// (y no como error de Go, que Wails entregaría sin datos) para conservar los resultados anteriores.
+type ExecResult struct {
+	Results []StmtResult `json:"results"`
+	// Error es el mensaje del driver si alguna sentencia falló (o se canceló). ErrorStmt es su número
+	// (desde 1) y ErrorSQL/ErrorFrom su texto y su posición; son cero/vacío si no se debió a una sentencia.
+	Error      string `json:"error"`
+	ErrorStmt  int    `json:"errorStmt"`
+	ErrorSQL   string `json:"errorSql"`
+	ErrorFrom  int    `json:"errorFrom"`
+	StmtTotal  int    `json:"stmtTotal"`
+	DurationMs int64  `json:"durationMs"`
 }
 
 // Recorder registra cada ejecución (lo implementa el historial). Es opcional.
@@ -41,8 +66,8 @@ func NewQueryService(pools Pools, rec Recorder) *QueryService {
 	return &QueryService{pools: pools, rec: rec, running: map[string]context.CancelFunc{}}
 }
 
-// Execute ejecuta sqlText. queryID lo elige el frontend para poder cancelar.
-func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*QueryResult, error) {
+// Execute ejecuta sqlText, que puede traer varias sentencias. queryID lo elige el frontend para poder cancelar.
+func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*ExecResult, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.running[queryID] = cancel
@@ -59,95 +84,120 @@ func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*Q
 		return nil, err // no hubo ejecución: no se registra en el historial
 	}
 	start := time.Now()
-	var res *QueryResult
-	if d.Name() == "mssql" {
-		res, err = s.runBatches(ctx, db, sqlText)
-	} else {
-		res, err = s.run(ctx, db, sqlText)
-	}
-	if res != nil {
-		res.DurationMs = time.Since(start).Milliseconds()
-	}
+	res := s.runScript(ctx, db, d.Name(), sqlText)
+	res.DurationMs = time.Since(start).Milliseconds()
 	if s.rec != nil {
 		var rows int64
-		isQuery := returnsRows(sqlText)
-		msg := ""
-		switch {
-		case err != nil:
-			msg = err.Error()
-		case res != nil && res.IsQuery:
-			rows = int64(len(res.Rows))
-		case res != nil:
-			rows = res.RowsAffected
+		isQuery := false
+		if n := len(res.Results); n > 0 {
+			if last := res.Results[n-1].Result; last.IsQuery {
+				isQuery, rows = true, int64(len(last.Rows))
+			} else {
+				for _, r := range res.Results {
+					rows += r.Result.RowsAffected
+				}
+			}
+		} else {
+			isQuery = returnsRows(sqlText)
 		}
-		s.rec.Record(profileID, database, sqlText, time.Since(start).Milliseconds(), rows, isQuery, msg)
+		s.rec.Record(profileID, database, sqlText, res.DurationMs, rows, isQuery, res.Error)
 	}
-	return res, err
+	return res, nil
 }
 
-func (s *QueryService) run(ctx context.Context, db querier, sqlText string) (*QueryResult, error) {
-	res := &QueryResult{Columns: []string{}, Rows: [][]any{}}
-	if returnsRows(sqlText) {
-		res.IsQuery = true
-		rows, err := db.QueryContext(ctx, sqlText)
-		if err != nil {
-			return nil, err
+// runScript parte el script en sentencias y las ejecuta en orden por una misma conexión, de modo que un
+// SET, un USE o una tabla temporal sigan vigentes en las sentencias siguientes. Se detiene en la primera
+// que falla y conserva los resultados anteriores.
+func (s *QueryService) runScript(ctx context.Context, db *sql.DB, drv, script string) *ExecResult {
+	res := &ExecResult{Results: []StmtResult{}}
+	stmts := splitStatements(script, drv)
+	res.StmtTotal = len(stmts)
+	if len(stmts) == 0 {
+		return res
+	}
+	froms := make([]int, len(stmts))
+	for i, st := range stmts {
+		froms[i] = st.From
+	}
+	pos := utf16Offsets(script, froms)
+
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	defer conn.Close() // al devolverla al pool, el driver de SQL Server reinicia la sesión (vuelve a la base original)
+
+	kept := 0
+	keep := func() bool {
+		if kept >= maxKeptResults {
+			return false
 		}
-		defer rows.Close()
-		if err := readRows(rows, res, DefaultRowLimit); err != nil {
-			return nil, err
+		kept++
+		return true
+	}
+	for i, st := range stmts {
+		for n := 0; n < max(st.Count, 1); n++ {
+			t0 := time.Now()
+			rs, err := s.run(ctx, conn, st.SQL, drv == "mssql", keep)
+			if err != nil {
+				res.Error, res.ErrorStmt, res.ErrorSQL, res.ErrorFrom = err.Error(), i+1, st.SQL, pos[i]
+				return res
+			}
+			ms := time.Since(t0).Milliseconds()
+			for _, r := range rs {
+				r.DurationMs = ms
+				res.Results = append(res.Results, StmtResult{SQL: st.SQL, From: pos[i], Result: r})
+			}
 		}
-	} else {
+	}
+	return res
+}
+
+// run ejecuta una sentencia. Con multi (SQL Server, donde un lote puede traer varios SELECT) devuelve un
+// resultado por cada conjunto de filas. keep decide si se leen las filas de un conjunto o se omiten.
+func (s *QueryService) run(ctx context.Context, db querier, sqlText string, multi bool, keep func() bool) ([]QueryResult, error) {
+	if !returnsRows(sqlText) {
 		r, err := db.ExecContext(ctx, sqlText)
 		if err != nil {
 			return nil, err
 		}
-		res.RowsAffected, _ = r.RowsAffected()
+		n, _ := r.RowsAffected()
+		return []QueryResult{{Columns: []string{}, Rows: [][]any{}, RowsAffected: n}}, nil
 	}
-	return res, nil
+	rows, err := db.QueryContext(ctx, sqlText)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueryResult
+	for {
+		res := QueryResult{Columns: []string{}, Rows: [][]any{}, IsQuery: true}
+		if keep() {
+			if err := readRows(rows, &res, DefaultRowLimit); err != nil {
+				return nil, err
+			}
+		} else {
+			res.Omitted = true
+			if res.Columns, err = rows.Columns(); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, res)
+		if !multi || !rows.NextResultSet() {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // querier es lo que comparten *sql.DB y *sql.Conn.
 type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-// runBatches ejecuta un script de SQL Server separado por líneas GO. Todos los lotes van por la misma
-// conexión (un USE o un SET debe seguir vigente en el lote siguiente). Devuelve el resultado del último
-// lote que produce filas; si ninguno lo hace, la suma de filas afectadas.
-func (s *QueryService) runBatches(ctx context.Context, db *sql.DB, script string) (*QueryResult, error) {
-	batches := splitGoBatches(script)
-	if len(batches) <= 1 && !strings.Contains(strings.ToUpper(script), "GO") {
-		return s.run(ctx, db, script)
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close() // al devolverla al pool, el driver reinicia la sesión (vuelve a la base original)
-	var last *QueryResult
-	var affected int64
-	for i, b := range batches {
-		for n := 0; n < b.count; n++ {
-			r, err := s.run(ctx, conn, b.sql)
-			if err != nil {
-				if len(batches) > 1 {
-					err = fmt.Errorf("lote %d de %d: %w", i+1, len(batches), err)
-				}
-				return nil, err
-			}
-			if r.IsQuery {
-				last = r
-			} else {
-				affected += r.RowsAffected
-			}
-		}
-	}
-	if last == nil {
-		last = &QueryResult{Columns: []string{}, Rows: [][]any{}, RowsAffected: affected}
-	}
-	return last, nil
 }
 
 // Cancel interrumpe una consulta en curso.

@@ -460,6 +460,106 @@ export namespace service {
 		}
 	}
 	
+	export class QueryResult {
+	    columns: string[];
+	    rows: any[][];
+	    rowsAffected: number;
+	    truncated: boolean;
+	    durationMs: number;
+	    isQuery: boolean;
+	    omitted: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new QueryResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.columns = source["columns"];
+	        this.rows = source["rows"];
+	        this.rowsAffected = source["rowsAffected"];
+	        this.truncated = source["truncated"];
+	        this.durationMs = source["durationMs"];
+	        this.isQuery = source["isQuery"];
+	        this.omitted = source["omitted"];
+	    }
+	}
+	export class StmtResult {
+	    sql: string;
+	    from: number;
+	    result: QueryResult;
+	
+	    static createFrom(source: any = {}) {
+	        return new StmtResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sql = source["sql"];
+	        this.from = source["from"];
+	        this.result = this.convertValues(source["result"], QueryResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ExecResult {
+	    results: StmtResult[];
+	    error: string;
+	    errorStmt: number;
+	    errorSql: string;
+	    errorFrom: number;
+	    stmtTotal: number;
+	    durationMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExecResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.results = this.convertValues(source["results"], StmtResult);
+	        this.error = source["error"];
+	        this.errorStmt = source["errorStmt"];
+	        this.errorSql = source["errorSql"];
+	        this.errorFrom = source["errorFrom"];
+	        this.stmtTotal = source["stmtTotal"];
+	        this.durationMs = source["durationMs"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ExportRequest {
 	    profile: string;
 	    database: string;
@@ -776,28 +876,7 @@ export namespace service {
 		    return a;
 		}
 	}
-	export class QueryResult {
-	    columns: string[];
-	    rows: any[][];
-	    rowsAffected: number;
-	    truncated: boolean;
-	    durationMs: number;
-	    isQuery: boolean;
 	
-	    static createFrom(source: any = {}) {
-	        return new QueryResult(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.columns = source["columns"];
-	        this.rows = source["rows"];
-	        this.rowsAffected = source["rowsAffected"];
-	        this.truncated = source["truncated"];
-	        this.durationMs = source["durationMs"];
-	        this.isQuery = source["isQuery"];
-	    }
-	}
 	export class SQLFile {
 	    path: string;
 	    name: string;
@@ -1013,6 +1092,7 @@ export namespace service {
 	        this.errors = source["errors"];
 	    }
 	}
+	
 	export class TablePage {
 	    columns: driver.ColumnInfo[];
 	    rows: any[][];

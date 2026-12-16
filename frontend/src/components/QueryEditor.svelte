@@ -9,7 +9,7 @@
   import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete'
   import { complete, type SchemaIndex, type Suggestion } from '../lib/sqlcomplete'
 
-  let { value = $bindable(''), driver, index = null, onrun, errorAt = null }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string) => void; /** Tramo del texto donde falló la última ejecución. Se quita al editar. */ errorAt?: { from: number; to: number } | null } = $props()
+  let { value = $bindable(''), driver, index = null, onrun, errorAt = null }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string, offset: number) => void; /** Tramo del texto donde falló la última ejecución. Se quita al editar. */ errorAt?: { from: number; to: number } | null } = $props()
 
   // Subrayado del punto del error: lo pone el efecto y lo quita cualquier edición.
   const setErr = StateEffect.define<{ from: number; to: number } | null>()
@@ -70,7 +70,7 @@
   // Ctrl/Cmd+Enter ejecuta la selección, o todo el texto si no hay selección.
   const run = (v: EditorView) => {
     const sel = v.state.selection.main
-    onrun(sel.empty ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to))
+    onrun(sel.empty ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to), sel.empty ? 0 : sel.from)
     return true
   }
 

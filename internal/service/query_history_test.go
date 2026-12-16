@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -27,8 +28,8 @@ func TestQueryServiceRecordsHistory(t *testing.T) {
 	if _, err := q.Execute("q2", "p", "main", "UPDATE items SET qty = 9 WHERE id <= 4"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.Execute("q3", "p", "main", "SELEC mal"); err == nil {
-		t.Fatal("el SQL inválido debía fallar")
+	if res, err := q.Execute("q3", "p", "main", "SELEC mal"); err != nil || res.Error == "" {
+		t.Fatalf("el SQL inválido debía fallar dentro del resultado: %v %+v", err, res)
 	}
 	if len(r.got) != 3 {
 		t.Fatalf("se esperaban 3 registros (éxito, éxito y error), hay %d: %+v", len(r.got), r.got)
@@ -48,7 +49,88 @@ func TestQueryServiceWorksWithoutRecorder(t *testing.T) {
 	_, db := newData(t)
 	q := NewQueryService(fakePools{db, mustDialect(t)}, nil)
 	res, err := q.Execute("q", "p", "", "SELECT 1")
-	if err != nil || len(res.Rows) != 1 {
+	if err != nil || len(res.Results) != 1 || len(res.Results[0].Result.Rows) != 1 {
 		t.Errorf("sin Recorder debe funcionar igual: %v %+v", err, res)
+	}
+}
+
+func TestExecuteRunsEachStatement(t *testing.T) {
+	_, db := newData(t)
+	r := &fakeRecorder{}
+	q := NewQueryService(fakePools{db, mustDialect(t)}, r)
+
+	script := "SELECT id FROM items WHERE id <= 2;\nUPDATE items SET qty = 1 WHERE id <= 3;\n  SELECT 'é;' AS x; SELECT 3"
+	res, err := q.Execute("q", "p", "", script)
+	if err != nil || res.Error != "" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if res.StmtTotal != 4 || len(res.Results) != 4 {
+		t.Fatalf("se esperaban 4 resultados: %+v", res)
+	}
+	if g := res.Results[0].Result; !g.IsQuery || len(g.Rows) != 2 {
+		t.Errorf("SELECT: %+v", g)
+	}
+	if g := res.Results[1].Result; g.IsQuery || g.RowsAffected != 3 {
+		t.Errorf("UPDATE: %+v", g)
+	}
+	if res.Results[2].SQL != "SELECT 'é;' AS x" {
+		t.Errorf("SQL de la tercera: %q", res.Results[2].SQL)
+	}
+	// From está en unidades UTF-16: el texto anterior a la cuarta sentencia lleva una «é» (1 unidad, 2 bytes).
+	if want := len([]rune(script[:strings.Index(script, "SELECT 3")])); res.Results[3].From != want {
+		t.Errorf("From = %d, want %d", res.Results[3].From, want)
+	}
+	// Una sola entrada de historial por ejecución, con las filas del último resultado.
+	if len(r.got) != 1 || !r.got[0].isQuery || r.got[0].rows != 1 || r.got[0].sql != script {
+		t.Errorf("historial: %+v", r.got)
+	}
+}
+
+func TestExecuteKeepsResultsBeforeTheError(t *testing.T) {
+	_, db := newData(t)
+	r := &fakeRecorder{}
+	q := NewQueryService(fakePools{db, mustDialect(t)}, r)
+
+	script := "SELECT 1;\nSELEC mal;\nSELECT 3"
+	res, err := q.Execute("q", "p", "", script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error == "" || res.ErrorStmt != 2 || res.ErrorSQL != "SELEC mal" || res.ErrorFrom != strings.Index(script, "SELEC mal") {
+		t.Errorf("error: %+v", res)
+	}
+	if len(res.Results) != 1 || res.StmtTotal != 3 {
+		t.Errorf("debe conservar el resultado previo y no ejecutar el posterior: %+v", res)
+	}
+	if len(r.got) != 1 || r.got[0].err == "" {
+		t.Errorf("historial: %+v", r.got)
+	}
+}
+
+func TestExecuteSharesOneConnection(t *testing.T) {
+	_, db := newData(t)
+	q := NewQueryService(fakePools{db, mustDialect(t)}, nil)
+	// Las tablas temporales viven en la conexión: solo se ven si todo el script usa la misma.
+	res, err := q.Execute("q", "p", "", "CREATE TEMP TABLE tmp (a INT); INSERT INTO tmp VALUES (7); SELECT a FROM tmp")
+	if err != nil || res.Error != "" || len(res.Results) != 3 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if got := res.Results[2].Result.Rows[0][0]; got != int64(7) {
+		t.Errorf("a = %v", got)
+	}
+}
+
+func TestExecuteOmitsRowsPastTheLimit(t *testing.T) {
+	_, db := newData(t)
+	q := NewQueryService(fakePools{db, mustDialect(t)}, nil)
+	res, err := q.Execute("q", "p", "", strings.Repeat("SELECT 1;", maxKeptResults+3))
+	if err != nil || res.Error != "" || len(res.Results) != maxKeptResults+3 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if res.Results[maxKeptResults-1].Result.Omitted || !res.Results[maxKeptResults].Result.Omitted {
+		t.Error("los resultados a partir del límite deben marcarse como omitidos")
+	}
+	if got := res.Results[maxKeptResults].Result; len(got.Rows) != 0 || len(got.Columns) != 1 {
+		t.Errorf("el omitido conserva las columnas y no las filas: %+v", got)
 	}
 }

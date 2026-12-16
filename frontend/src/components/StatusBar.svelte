@@ -5,10 +5,12 @@
   import ConnMenu from './ConnMenu.svelte'
   import EnvBadge from './EnvBadge.svelte'
   import { describeConn } from '../lib/env'
-  import { rows, affected, changes } from '../lib/plural'
+  import { rows, changes } from '../lib/plural'
+  import { shownResult, summary } from '../lib/results'
 
   const q = $derived(ws.queryTab)
-  const r = $derived(q?.result)
+  const shown = $derived(q ? shownResult(q.exec, q.resultIdx) : null)
+  const sum = $derived(q?.exec ? summary(q.exec, q.resultIdx) : null)
   const dt = $derived(ws.dataTab?.state)
 
   // Base de datos y tabla de la pestaña: solo se usan en el tooltip y en el menú.
@@ -21,7 +23,7 @@
 
   function exportQuery() {
     if (!q || !ws.active) return
-    ui.exporting = { kind: 'query', profile: ws.active.id, database: q.database, sql: q.lastSql || q.sql, name: q.title.replace(/\.sql$/i, '') }
+    ui.exporting = { kind: 'query', profile: ws.active.id, database: q.database, sql: shown?.sql || q.lastSql || q.sql, name: q.title.replace(/\.sql$/i, '') }
   }
 </script>
 
@@ -45,8 +47,8 @@
       <span>{dt.page ? `${rows(dt.page.rows.length)}${dt.total !== null ? ` de ${dt.total.toLocaleString('es')}` : dt.page.hasMore ? '+' : ''}` : ''}{dt.pending ? ` · ${changes(dt.pending)} pendiente${dt.pending === 1 ? '' : 's'}` : ''}</span>
     {:else if q?.running}
       <span>Ejecutando…</span>
-    {:else if r}
-      <span>{r.isQuery ? `${rows(r.rows.length)}${r.truncated ? ' (truncado)' : ''}` : affected(r.rowsAffected)} · {r.durationMs} ms</span>
+    {:else if sum}
+      <span class:err={sum.err}>{sum.text}</span>
     {:else if q?.error}
       <span class="err">Error · la consulta falló</span>
     {:else if q}
@@ -55,7 +57,7 @@
     <span class="grow"></span>
     <span class="ver" title="Versión instalada de Plutón SQL">v{__APP_VERSION__}</span>
     {#if q}
-      <button class="ghost" title="Exportar el resultado a CSV, JSON o INSERT (se vuelve a ejecutar y se exportan todas las filas)" disabled={!r?.isQuery} onclick={exportQuery}>
+      <button class="ghost" title="Exportar el resultado a CSV, JSON o INSERT (se vuelve a ejecutar y se exportan todas las filas)" disabled={!shown?.result.isQuery} onclick={exportQuery}>
         <Icon name="download" size={13} /> Exportar
       </button>
     {/if}
