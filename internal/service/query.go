@@ -126,8 +126,13 @@ func (s *QueryService) FetchMore(queryID, tabID, profileID, database, sqlText st
 		return nil, errors.New("solo se pueden cargar más filas de una consulta de solo lectura (un SELECT)")
 	}
 	start := time.Now()
-	read := func(q querier) (*QueryResult, error) {
-		rows, err := q.QueryContext(ctx, stmts[0].SQL)
+	read := func(q querier, abort bool) (*QueryResult, error) {
+		qctx, stop := ctx, func() {}
+		if abort {
+			qctx, stop = context.WithCancel(ctx)
+		}
+		defer stop()
+		rows, err := q.QueryContext(qctx, stmts[0].SQL)
 		if err != nil {
 			return nil, err
 		}
@@ -145,6 +150,9 @@ func (s *QueryService) FetchMore(queryID, tabID, profileID, database, sqlText st
 		if err := readRows(rows, res, limit, maxCellBytes); err != nil {
 			return nil, err
 		}
+		if res.Truncated && abort {
+			stop() // ya hay una página completa: cerrar sin descartar los millones de filas que el servidor aún envía
+		}
 		return res, nil
 	}
 	var res *QueryResult
@@ -152,14 +160,14 @@ func (s *QueryService) FetchMore(queryID, tabID, profileID, database, sqlText st
 		// La pestaña tiene una transacción abierta: se lee dentro de ella, para ver sus cambios.
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		err = t.guarded(ctx, func() (e error) { res, e = read(t.tx); return })
+		err = t.guarded(ctx, func() (e error) { res, e = read(t.tx, false); return })
 	} else {
 		conn, cerr := db.Conn(ctx)
 		if cerr != nil {
 			return nil, cerr
 		}
 		defer conn.Close()
-		res, err = read(conn)
+		res, err = read(conn, d.Name() != "mssql") // la conexión se descarta si se aborta; dentro de una transacción no se puede
 	}
 	if err != nil {
 		return nil, err
@@ -235,7 +243,7 @@ func (s *QueryService) runScript(ctx context.Context, db *sql.DB, drv, script st
 		return res
 	}
 	defer conn.Close() // al devolverla al pool, el driver de SQL Server reinicia la sesión (vuelve a la base original)
-	s.runStatements(ctx, conn, drv, script, stmts, res)
+	s.runStatements(ctx, conn, drv, script, stmts, res, drv != "mssql")
 	// Una conexión que sale con el estado cambiado (SET, tablas temporales) o con un BEGIN sin cerrar no vuelve al
 	// pool: la siguiente ejecución, quizá de otra pestaña, caería dentro. Se cierra y el servidor deshace el resto.
 	if taint, open := scriptEffects(stmts, drv); taint {
@@ -260,7 +268,7 @@ func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, 
 	rctx, cancel := context.WithCancel(ctx)
 	t.setCancel(cancel)
 	defer func() { t.setCancel(nil); cancel() }()
-	s.runStatements(rctx, t.tx, t.driver, script, stmts, res)
+	s.runStatements(rctx, t.tx, t.driver, script, stmts, res, false)
 	if res.Error != "" {
 		t.addStmts(max(res.ErrorStmt, 1), t.driver == "postgres")
 		// Una cancelación o un corte pueden dejar la conexión inservible: entonces el servidor ya revirtió la transacción.
@@ -280,7 +288,11 @@ func (s *QueryService) runInTx(ctx context.Context, tabID string, t *txSession, 
 }
 
 // runStatements ejecuta las sentencias en orden sobre q y rellena res. Se detiene en la primera que falla.
-func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script string, stmts []Stmt, res *ExecResult) *ExecResult {
+//
+// canAbort permite cortar la lectura de la última sentencia en cuanto se llena la página: el servidor sigue enviando
+// el resto del resultado (millones de filas) y cerrar sin cancelar lo descarta todo. Cancelar cierra la conexión, por
+// eso solo vale con una conexión propia (no dentro de una transacción) y sin sentencias posteriores que la necesiten.
+func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script string, stmts []Stmt, res *ExecResult, canAbort bool) *ExecResult {
 	froms := make([]int, len(stmts))
 	for i, st := range stmts {
 		froms[i] = st.From
@@ -298,7 +310,8 @@ func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script
 	for i, st := range stmts {
 		for n := 0; n < max(st.Count, 1); n++ {
 			t0 := time.Now()
-			rs, err := s.run(ctx, q, st.SQL, drv, keep)
+			last := canAbort && i == len(stmts)-1 && n == max(st.Count, 1)-1
+			rs, err := s.run(ctx, q, st.SQL, drv, keep, last)
 			if err != nil {
 				res.Error, res.ErrorStmt, res.ErrorSQL, res.ErrorFrom = err.Error(), i+1, st.SQL, pos[i]
 				return res
@@ -317,7 +330,7 @@ func (s *QueryService) runStatements(ctx context.Context, q querier, drv, script
 
 // run ejecuta una sentencia. En SQL Server un lote puede traer varios SELECT: devuelve un resultado por cada
 // conjunto de filas. keep decide si se leen las filas de un conjunto o se omiten.
-func (s *QueryService) run(ctx context.Context, db querier, sqlText, drv string, keep func() bool) ([]QueryResult, error) {
+func (s *QueryService) run(ctx context.Context, db querier, sqlText, drv string, keep func() bool, abort bool) ([]QueryResult, error) {
 	if !mayReturnRows(sqlText, drv) {
 		r, err := db.ExecContext(ctx, sqlText)
 		if err != nil {
@@ -326,12 +339,17 @@ func (s *QueryService) run(ctx context.Context, db querier, sqlText, drv string,
 		n, _ := r.RowsAffected()
 		return []QueryResult{{Columns: []string{}, Rows: [][]any{}, RowsAffected: n}}, nil
 	}
-	rows, err := db.QueryContext(ctx, sqlText)
+	multi := drv == "mssql"
+	qctx, stop := ctx, func() {}
+	if abort && !multi {
+		qctx, stop = context.WithCancel(ctx)
+	}
+	defer stop()
+	rows, err := db.QueryContext(qctx, sqlText)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	multi := drv == "mssql"
 	var out []QueryResult
 	for {
 		res := QueryResult{Columns: []string{}, Rows: [][]any{}, IsQuery: true}
@@ -344,6 +362,19 @@ func (s *QueryService) run(ctx context.Context, db querier, sqlText, drv string,
 			if keep() {
 				if err := readRows(rows, &res, DefaultRowLimit, maxCellBytes); err != nil {
 					return nil, err
+				}
+				if res.Truncated && abort && !multi {
+					stop()
+					return append(out, res), nil
+				}
+				if res.Truncated && multi {
+					// SQL Server no pasa al siguiente conjunto de resultados si el actual quedó a medias: hay que descartar el
+					// resto de sus filas. Solo se hace si el lote puede traer más resultados; si no, se corta al cerrar.
+					if !mayHaveMoreResults(sqlText) {
+						return append(out, res), nil
+					}
+					for rows.Next() {
+					}
 				}
 			} else {
 				res.Omitted, res.Columns = true, cols
@@ -581,4 +612,17 @@ func markBinary(vals []any, bin []bool) {
 			vals[i] = transfer.Binary(b)
 		}
 	}
+}
+
+var moreResultsRe = regexp.MustCompile(`(?i)\b(select|exec|execute)\b`)
+
+// mayHaveMoreResults dice si un lote de SQL Server puede devolver más de un conjunto de filas: otro SELECT, un
+// EXEC (un procedimiento puede devolver varios) o un «;» que separe sentencias.
+func mayHaveMoreResults(sqlText string) bool {
+	t := strings.TrimRight(sqlText, " \t\r\n;")
+	if strings.Contains(t, ";") {
+		return true
+	}
+	ms := moreResultsRe.FindAllString(t, 3)
+	return len(ms) > 1 || (len(ms) == 1 && !strings.EqualFold(ms[0], "select"))
 }
