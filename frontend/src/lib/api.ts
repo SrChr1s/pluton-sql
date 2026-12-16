@@ -23,6 +23,8 @@ export type QueryResult = service.QueryResult
 export type StmtResult = service.StmtResult
 export type ExecResult = service.ExecResult
 export type TxState = service.TxState
+export type Plan = driver.Plan
+export type PlanNode = driver.PlanNode
 export type TablePage = service.TablePage
 export type CellPreview = service.CellPreview
 export type TableRef = service.TableRef
@@ -81,6 +83,7 @@ export const api = {
   indexes: list(Schema.Indexes),
   execute: Query.Execute,
   fetchMore: Query.FetchMore,
+  explain: Query.Explain,
   commit: Query.Commit,
   rollback: Query.Rollback,
   txState: Query.TxState,

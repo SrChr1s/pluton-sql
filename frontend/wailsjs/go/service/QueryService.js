@@ -14,6 +14,10 @@ export function Execute(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['service']['QueryService']['Execute'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
+export function Explain(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['service']['QueryService']['Explain'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
 export function FetchMore(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
   return window['go']['service']['QueryService']['FetchMore'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }

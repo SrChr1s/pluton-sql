@@ -123,6 +123,89 @@ export namespace driver {
 	        this.primary = source["primary"];
 	    }
 	}
+	export class PlanNode {
+	    op: string;
+	    detail: string;
+	    rows: number;
+	    cost: number;
+	    actual: boolean;
+	    actualRows: number;
+	    actualMs: number;
+	    loops: number;
+	    children: PlanNode[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PlanNode(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.op = source["op"];
+	        this.detail = source["detail"];
+	        this.rows = source["rows"];
+	        this.cost = source["cost"];
+	        this.actual = source["actual"];
+	        this.actualRows = source["actualRows"];
+	        this.actualMs = source["actualMs"];
+	        this.loops = source["loops"];
+	        this.children = this.convertValues(source["children"], PlanNode);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Plan {
+	    root?: PlanNode;
+	    raw: string;
+	    analyzed: boolean;
+	    totalMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Plan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.root = this.convertValues(source["root"], PlanNode);
+	        this.raw = source["raw"];
+	        this.analyzed = source["analyzed"];
+	        this.totalMs = source["totalMs"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class RoutineInfo {
 	    name: string;
 	    schema: string;

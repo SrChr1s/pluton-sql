@@ -36,6 +36,8 @@
   const shortcuts: [string, string[][]][] = [
     ['Ejecutar sentencia', [['Ctrl', 'Enter']]],
     ['Ejecutar todo', [['Ctrl', 'Shift', 'Enter'], ['F5']]],
+    ['Plan de ejecución', [['Ctrl', 'E']]],
+    ['Plan analizado', [['Ctrl', 'Shift', 'E']]],
     ['Dar formato', [['Ctrl', 'Shift', 'F']]],
     ['Autocompletar', [['Ctrl', 'Espacio']]],
     ['Nueva pestaña', [['Ctrl', 'T']]],

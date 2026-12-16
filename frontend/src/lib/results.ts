@@ -14,6 +14,8 @@ export function hasOrderBy(sql: string): boolean {
 
 /** Índice de la pestaña «Mensajes» (las demás son posiciones en `exec.results`). */
 export const MESSAGES = -1
+/** Índice de la pestaña «Plan». */
+export const PLAN = -2
 
 /** Con una sola sentencia (o ninguna) y sin error no hace falta una barra de pestañas. */
 export function needsTabs(exec: ExecResult): boolean {

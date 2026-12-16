@@ -1,7 +1,7 @@
-import { setProfileLookup, confirmSql } from './writeguard'
+import { setProfileLookup, confirmSql, writeStatements } from './writeguard'
 import { explainError, errorPosition, lineCol, type ErrorPos } from './errors'
-import { api, errMsg, type Profile, type Routine, type ExecResult, type TxState, type Workspace as WorkspaceInfo } from './api'
-import { defaultResultIdx, changesSchema, shownResult, MESSAGES, MAX_LOAD_ROWS } from './results'
+import { api, errMsg, type Profile, type Routine, type ExecResult, type TxState, type Plan, type Workspace as WorkspaceInfo } from './api'
+import { defaultResultIdx, changesSchema, shownResult, MESSAGES, PLAN, MAX_LOAD_ROWS } from './results'
 import { TableState, type TableLocation } from './table.svelte'
 import { DiagramState } from './diagram.svelte'
 import { quoteIdent } from './sql'
@@ -30,6 +30,9 @@ export type QueryTab = {
   manual: boolean
   /** La transacción abierta de la pestaña (null si no hay). */
   tx: TxState | null
+  /** Último plan de ejecución pedido (pestaña «Plan») y la sentencia a la que corresponde. */
+  plan: Plan | null
+  planSql: string
   queryId: string
   /** Archivo .sql asociado ('' = consulta sin archivo). savedSql es lo último guardado/abierto, para detectar cambios. */
   filePath: string
@@ -370,7 +373,7 @@ class Workspace {
       title: opts.title ?? this.freeTitle(),
       sql: opts.sql ?? '',
       database: opts.database ?? this.treeDb,
-      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, queryId: '',
+      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, plan: null, planSql: '', queryId: '',
       filePath: '', savedSql: '', crlf: false, lastSql: '',
     })
   }
@@ -446,6 +449,7 @@ class Workspace {
     t.queryId = crypto.randomUUID()
     const before = t.sql
     if (t.tx) await this.checkTx(t)
+    t.plan = null // el plan era de otra ejecución
     try {
       // Prototipo nulo: Svelte no envuelve en proxies reactivos las filas del resultado (miles de celdas).
       const exec = await api.execute(t.queryId, t.id, p.id, t.database, q, t.manual)
@@ -471,6 +475,46 @@ class Workspace {
   cancel() {
     const t = this.queryTab
     if (t?.running || t?.loadingMore) api.cancel(t.queryId)
+  }
+
+  /**
+   * Pide el plan de ejecución de una sentencia. Con analyze se ejecuta de verdad (para ver filas y tiempos
+   * reales): una escritura se ejecuta en una transacción que se revierte, y pide confirmación antes.
+   */
+  async explain(text: string, analyze: boolean) {
+    const t = this.queryTab
+    const p = this.active
+    if (!t || !p || t.running || t.loadingMore || !text.trim()) return
+    if (analyze && writeStatements(text).length) {
+      const ok = await ui.confirm({
+        title: 'Analizar ejecuta la sentencia',
+        message: p.driver === 'mysql'
+          ? 'MySQL y MariaDB no pueden analizar sentencias que escriben sin ejecutarlas de verdad. Usa «Plan» (sin analizar).'
+          : t.tx
+            ? 'Se ejecutará dentro de tu transacción abierta: sus cambios seguirán pendientes de Commit o Rollback.'
+            : 'Se ejecutará dentro de una transacción que se revierte al terminar, así que no queda ningún cambio.',
+        detail: text.trim().slice(0, 600) + (text.trim().length > 600 ? '…' : ''),
+        confirmLabel: 'Analizar',
+      })
+      if (!ok) return
+    }
+    const db = this.treeDb || t.database
+    if (db !== t.database) void this.ensureIndex(db)
+    t.database = db
+    t.bound = true
+    this.markDbOpen(db)
+    t.running = true
+    t.queryId = crypto.randomUUID()
+    try {
+      t.plan = await api.explain(t.queryId, t.id, p.id, t.database, text, analyze)
+      t.planSql = text
+      t.resultIdx = PLAN
+    } catch (e) {
+      const ex = explainError(errMsg(e))
+      ui.toast(`No se pudo obtener el plan${ex.title ? `: ${ex.title.charAt(0).toLowerCase()}${ex.title.slice(1)}` : ''}`, 'err', { detail: [ex.hint, ex.raw].filter(Boolean).join('\n') })
+    }
+    if (t.tx) await this.syncTx(t)
+    t.running = false
   }
 
   /** Lee del servidor si la pestaña tiene una transacción abierta. */
@@ -732,7 +776,7 @@ class Workspace {
       const raw = JSON.parse(saved) as Pick<QueryTab, 'title' | 'sql' | 'database' | 'filePath' | 'savedSql' | 'crlf'>[]
       return raw.map((r): QueryTab => ({
         kind: 'query', id: crypto.randomUUID(), title: r.title, sql: r.sql, database: '', bound: false, // se entra siempre a la base del perfil, no a la última usada
-        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, queryId: '',
+        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, manual: false, tx: null, plan: null, planSql: '', queryId: '',
         filePath: r.filePath ?? '', savedSql: r.savedSql ?? '', crlf: r.crlf ?? false, lastSql: '',
       }))
     } catch {

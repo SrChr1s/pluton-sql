@@ -210,3 +210,33 @@ func TestReloadableOnlyForTruncatedReadOnly(t *testing.T) {
 		t.Errorf("reloadable: %+v", res.Results)
 	}
 }
+
+func TestExplainSQLite(t *testing.T) {
+	q, db := bigTable(t, 50)
+	db.Exec("CREATE INDEX ix_big ON big (n)")
+	plan, err := q.Explain("e", "", "p", "", "SELECT n FROM big WHERE n = 7", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Root == nil || len(plan.Root.Children) == 0 || plan.Root.Children[0].Op != "SEARCH" || plan.Raw == "" || plan.Analyzed {
+		t.Errorf("%+v %+v", plan, plan.Root)
+	}
+	// SQLite no analiza: se pide y se ignora.
+	if p, err := q.Explain("e", "", "p", "", "SELECT n FROM big", true); err != nil || p.Analyzed {
+		t.Errorf("analyze en SQLite: %v %+v", err, p)
+	}
+	// Una sola sentencia.
+	if _, err := q.Explain("e", "", "p", "", "SELECT 1; SELECT 2", false); err == nil {
+		t.Error("varias sentencias deben rechazarse")
+	}
+	if _, err := q.Explain("e", "", "p", "", "  -- nada", false); err == nil {
+		t.Error("sin sentencias debe rechazarse")
+	}
+	// Sin analyze una escritura no se ejecuta.
+	if _, err := q.Explain("e", "", "p", "", "DELETE FROM big", false); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := q.Execute("q", "", "p", "", "SELECT count(*) FROM big", false); res.Results[0].Result.Rows[0][0] != int64(50) {
+		t.Error("EXPLAIN no debe ejecutar el DELETE")
+	}
+}

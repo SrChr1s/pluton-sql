@@ -1,0 +1,98 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Sort",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 144.73,
+      "Total Cost": 145.62,
+      "Plan Rows": 357,
+      "Plan Width": 12,
+      "Sort Key": ["c.id"],
+      "Plans": [
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Hashed",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 126.02,
+          "Total Cost": 129.59,
+          "Plan Rows": 357,
+          "Plan Width": 12,
+          "Group Key": ["c.id"],
+          "Planned Partitions": 0,
+          "Plans": [
+            {
+              "Node Type": "Hash Join",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Join Type": "Inner",
+              "Startup Cost": 25.84,
+              "Total Cost": 116.47,
+              "Plan Rows": 1910,
+              "Plan Width": 4,
+              "Inner Unique": false,
+              "Hash Cond": "(d.edad = c.edad)",
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "clientes",
+                  "Alias": "d",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 20.70,
+                  "Plan Rows": 1070,
+                  "Plan Width": 4
+                },
+                {
+                  "Node Type": "Hash",
+                  "Parent Relationship": "Inner",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Startup Cost": 21.38,
+                  "Total Cost": 21.38,
+                  "Plan Rows": 357,
+                  "Plan Width": 8,
+                  "Plans": [
+                    {
+                      "Node Type": "Bitmap Heap Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": false,
+                      "Async Capable": false,
+                      "Relation Name": "clientes",
+                      "Alias": "c",
+                      "Startup Cost": 6.92,
+                      "Total Cost": 21.38,
+                      "Plan Rows": 357,
+                      "Plan Width": 8,
+                      "Recheck Cond": "(id > 0)",
+                      "Plans": [
+                        {
+                          "Node Type": "Bitmap Index Scan",
+                          "Parent Relationship": "Outer",
+                          "Parallel Aware": false,
+                          "Async Capable": false,
+                          "Index Name": "clientes_pkey",
+                          "Startup Cost": 0.00,
+                          "Total Cost": 6.83,
+                          "Plan Rows": 357,
+                          "Plan Width": 0,
+                          "Index Cond": "(id > 0)"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

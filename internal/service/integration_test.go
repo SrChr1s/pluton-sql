@@ -973,3 +973,125 @@ func TestIntegrationManualTransactions(t *testing.T) {
 		})
 	}
 }
+
+// Plan de ejecución contra motores reales, con y sin ANALYZE.
+func TestIntegrationExplain(t *testing.T) {
+	cases := []struct {
+		name string
+		p    config.ConnectionProfile
+		ddl  string
+	}{
+		{"postgres", config.ConnectionProfile{Driver: "postgres", Host: "127.0.0.1", Port: 15432, User: "pluton", Database: "pluton", SSLMode: "disable"}, `CREATE TABLE ex_t (id int PRIMARY KEY, v int)`},
+		{"mysql", config.ConnectionProfile{Driver: "mysql", Host: "127.0.0.1", Port: 13306, User: "pluton", Database: "pluton"}, `CREATE TABLE ex_t (id INT PRIMARY KEY, v INT) ENGINE=InnoDB`},
+		{"mssql", config.ConnectionProfile{Driver: "mssql", Host: "127.0.0.1", Port: 11433, User: "sa", Database: "master"}, `CREATE TABLE ex_t (id INT PRIMARY KEY, v INT)`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			db, d := openOrSkip(t, ctx, tc.name, tc.p)
+			defer db.Close()
+			db.Exec(`DROP TABLE IF EXISTS ex_t`)
+			defer db.Exec(`DROP TABLE IF EXISTS ex_t`)
+			if _, err := db.Exec(tc.ddl); err != nil {
+				t.Fatal(err)
+			}
+			for i := 1; i <= 20; i++ {
+				if _, err := db.Exec(fmt.Sprintf(`INSERT INTO ex_t VALUES (%d, %d)`, i, i%3)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			q := NewQueryService(fakePools{db, d}, nil)
+			rowsLeft := func() string {
+				res, err := q.Execute("q", "", "p", "", "SELECT count(*) FROM ex_t", false)
+				if err != nil || res.Error != "" {
+					t.Fatalf("%v %+v", err, res)
+				}
+				return fmt.Sprint(res.Results[0].Result.Rows[0][0])
+			}
+			var hasNode func(n *driver.PlanNode, pred func(*driver.PlanNode) bool) bool
+			hasNode = func(n *driver.PlanNode, pred func(*driver.PlanNode) bool) bool {
+				if pred(n) {
+					return true
+				}
+				for _, c := range n.Children {
+					if hasNode(c, pred) {
+						return true
+					}
+				}
+				return false
+			}
+
+			// Plan sin ejecutar.
+			plan, err := q.Explain("e", "", "p", "", "SELECT * FROM ex_t WHERE id = 3", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.Root == nil || plan.Raw == "" || plan.Analyzed || len(plan.Root.Children) == 0 && plan.Root.Op == "" {
+				t.Fatalf("plan: %+v", plan)
+			}
+			if hasNode(plan.Root, func(n *driver.PlanNode) bool { return n.Actual }) {
+				t.Error("sin ANALYZE no debe haber datos reales")
+			}
+			t.Logf("%s: raíz %q con %d hijos", tc.name, plan.Root.Op, len(plan.Root.Children))
+
+			// Plan sin ejecutar de una escritura: no la ejecuta.
+			if _, err := q.Explain("e", "", "p", "", "DELETE FROM ex_t", false); err != nil {
+				t.Fatal(err)
+			}
+			if got := rowsLeft(); got != "20" {
+				t.Errorf("EXPLAIN ejecutó el DELETE: quedan %s filas", got)
+			}
+
+			// ANALYZE de una lectura: trae datos reales.
+			plan, err = q.Explain("e", "", "p", "", "SELECT * FROM ex_t WHERE v = 1", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !plan.Analyzed || !hasNode(plan.Root, func(n *driver.PlanNode) bool { return n.Actual }) {
+				t.Errorf("ANALYZE sin datos reales: %s", plan.Raw)
+			}
+
+			// ANALYZE de una escritura: se ejecuta y se revierte (MySQL/MariaDB lo rechaza).
+			plan, err = q.Explain("e", "", "p", "", "DELETE FROM ex_t WHERE v = 1", true)
+			if tc.name == "mysql" {
+				if err == nil {
+					t.Error("MySQL no debe analizar escrituras")
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !plan.Analyzed {
+					t.Errorf("DELETE analizado: %+v", plan)
+				}
+			}
+			if got := rowsLeft(); got != "20" {
+				t.Errorf("el ANALYZE del DELETE no se revirtió: quedan %s filas", got)
+			}
+
+			// Dentro de una transacción manual: el plan ve lo no confirmado, y analizar una escritura no la revierte.
+			if _, err := q.Execute("q", "t1", "p", "", "INSERT INTO ex_t VALUES (100, 0)", true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.Explain("e", "t1", "p", "", "SELECT * FROM ex_t WHERE id = 100", false); err != nil {
+				t.Errorf("plan dentro de la transacción: %v", err)
+			}
+			if tc.name != "mysql" {
+				if _, err := q.Explain("e", "t1", "p", "", "DELETE FROM ex_t WHERE id = 100", true); err != nil {
+					t.Errorf("analizar dentro de la transacción: %v", err)
+				}
+				res, _ := q.Execute("q", "t1", "p", "", "SELECT count(*) FROM ex_t", false)
+				if got := fmt.Sprint(res.Results[0].Result.Rows[0][0]); got != "20" {
+					t.Errorf("el DELETE analizado dentro de la transacción debe seguir aplicado en ella: %s filas", got)
+				}
+			}
+			if err := q.Rollback("t1"); err != nil {
+				t.Fatal(err)
+			}
+			if got := rowsLeft(); got != "20" {
+				t.Errorf("tras el Rollback: %s filas", got)
+			}
+		})
+	}
+}

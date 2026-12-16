@@ -1,5 +1,5 @@
 <script lang="ts">
-  let editor = $state<{ goto: () => void; format: () => boolean }>()
+  let editor = $state<{ goto: () => void; format: () => boolean; explain: (analyze: boolean) => boolean }>()
   import { untrack } from 'svelte'
   import Icon from './components/Icon.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -148,7 +148,7 @@
         <div class="work">
           <div class="editor" style:height="{editorPct}%">
             {#key q.id}
-              <QueryEditor bind:this={editor} bind:value={q.sql} driver={ws.active.driver} index={ws.indexFor(q.database)} errorAt={q.errorPos} onrun={(text, offset) => ws.run(text, offset)} />
+              <QueryEditor bind:this={editor} bind:value={q.sql} driver={ws.active.driver} index={ws.indexFor(q.database)} errorAt={q.errorPos} onrun={(text, offset) => ws.run(text, offset)} onexplain={(text, analyze) => ws.explain(text, analyze)} />
             {/key}
             <div class="fab">
               <button class="ghost" title="Abrir un script .sql (Ctrl+O)" onclick={() => ws.openFile()}><Icon name="folder" size={14} /> Abrir</button>
@@ -161,6 +161,8 @@
                 <button class="ghost" title="Revierte la transacción: se descartan todos sus cambios" disabled={q.running} onclick={() => ws.endTx(q, false)}>Rollback</button>
                 <button class="commit" title="Confirma la transacción: los cambios quedan guardados" disabled={q.running} onclick={() => ws.endTx(q, true)}>Commit</button>
               {/if}
+              <button class="ghost" title="Plan de ejecución de la sentencia bajo el cursor o de la selección, sin ejecutarla (Ctrl+E)" disabled={q.running} onclick={() => editor?.explain(false)}>Plan</button>
+              <button class="ghost" title="Plan con filas y tiempos reales: EJECUTA la sentencia (una escritura se revierte al terminar) (Ctrl+Shift+E)" disabled={q.running} onclick={() => editor?.explain(true)}>Analizar</button>
               <button class="ghost" title="Dar formato al SQL: la selección o todo el texto (Ctrl+Shift+F)" onclick={() => editor?.format()}>Formatear</button>
               {#if q.running}
                 <button onclick={() => ws.cancel()}><Icon name="stop" size={12} /> Cancelar</button>
@@ -170,7 +172,7 @@
             </div>
           </div>
           <div class="hsplit" role="separator" aria-orientation="horizontal" aria-label="Redimensionar editor" onpointerdown={(e) => drag(e, 'y')}></div>
-          <div class="results"><ResultTabs exec={q.exec} error={q.error} errorPos={q.errorPos} running={q.running} bind:idx={q.resultIdx} onjump={() => editor?.goto()} loadingMore={q.loadingMore} onmore={(all) => ws.loadMore(all)} /></div>
+          <div class="results"><ResultTabs exec={q.exec} error={q.error} errorPos={q.errorPos} running={q.running} bind:idx={q.resultIdx} onjump={() => editor?.goto()} loadingMore={q.loadingMore} onmore={(all) => ws.loadMore(all)} plan={q.plan} planSql={q.planSql} /></div>
         </div>
       {:else if ws.dataTab}
         {#key ws.dataTab.id}<TableView tab={ws.dataTab} />{/key}

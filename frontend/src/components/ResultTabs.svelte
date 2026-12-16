@@ -2,13 +2,14 @@
   import ResultGrid from './ResultGrid.svelte'
   import ErrorBox from './ErrorBox.svelte'
   import Icon from './Icon.svelte'
-  import { MESSAGES, needsTabs, rowResults, shownResult, abbreviate, hasOrderBy } from '../lib/results'
+  import PlanView from './PlanView.svelte'
+  import { MESSAGES, PLAN, needsTabs, rowResults, shownResult, abbreviate, hasOrderBy } from '../lib/results'
   import { rows, affected } from '../lib/plural'
-  import type { ExecResult } from '../lib/api'
+  import type { ExecResult, Plan } from '../lib/api'
 
   // Resultados de una ejecución. Con una sola sentencia es la rejilla de siempre; con varias, una pestaña por cada
   // conjunto de filas y una de «Mensajes» con lo que hizo cada sentencia (y el error, si lo hubo).
-  let { exec, error, errorPos = null, running, idx = $bindable(MESSAGES), onjump, loadingMore = false, onmore }: {
+  let { exec, error, errorPos = null, running, idx = $bindable(MESSAGES), onjump, loadingMore = false, onmore, plan = null, planSql = '' }: {
     exec: ExecResult | null
     /** Error que no vino de una sentencia (p. ej. no se pudo conectar). */
     error: string
@@ -19,30 +20,40 @@
     loadingMore?: boolean
     /** Trae más filas del resultado visible (all = hasta el tope). */
     onmore?: (all: boolean) => void
+    /** Plan de ejecución de la última petición de plan (pestaña «Plan»). */
+    plan?: Plan | null
+    planSql?: string
   } = $props()
 
-  const tabs = $derived(!running && !!exec && needsTabs(exec))
+  const tabs = $derived(!running && ((!!exec && needsTabs(exec)) || !!plan))
   const rowIdx = $derived(exec ? rowResults(exec) : [])
   const shown = $derived(shownResult(exec, idx))
   const more = $derived(shown?.reloadable && onmore ? { loading: loadingMore, unordered: !hasOrderBy(shown.sql), onload: onmore } : undefined)
   const omitted = $derived(exec ? exec.results.filter((r) => r.result.omitted).length : 0)
 </script>
 
-{#if tabs && exec}
+{#if tabs}
   <div class="rt">
     <div class="bar" role="tablist" aria-label="Resultados">
-      {#each rowIdx as i, k (i)}
-        {@const r = exec.results[i].result}
-        <button role="tab" class:on={idx === i} aria-selected={idx === i} title={exec.results[i].sql} onclick={() => (idx = i)}>
-          Resultado {k + 1} <small>{rows(r.rows.length)}</small>
+      {#if exec}
+        {#each rowIdx as i, k (i)}
+          {@const r = exec.results[i].result}
+          <button role="tab" class:on={idx === i} aria-selected={idx === i} title={exec.results[i].sql} onclick={() => (idx = i)}>
+            Resultado {k + 1} <small>{rows(r.rows.length)}</small>
+          </button>
+        {/each}
+        <button role="tab" class:on={idx === MESSAGES} class:bad={!!exec.error} aria-selected={idx === MESSAGES} onclick={() => (idx = MESSAGES)}>
+          Mensajes{#if exec.error}<small>error</small>{/if}
         </button>
-      {/each}
-      <button role="tab" class:on={idx === MESSAGES} class:bad={!!exec.error} aria-selected={idx === MESSAGES} onclick={() => (idx = MESSAGES)}>
-        Mensajes{#if exec.error}<small>error</small>{/if}
-      </button>
+      {/if}
+      {#if plan}
+        <button role="tab" class:on={idx === PLAN} aria-selected={idx === PLAN} onclick={() => (idx = PLAN)}>Plan{#if plan.analyzed}<small>analizado</small>{/if}</button>
+      {/if}
     </div>
     <div class="body">
-      {#if idx === MESSAGES || !shown}
+      {#if idx === PLAN && plan}
+        <PlanView {plan} sql={planSql} />
+      {:else if exec && (idx === MESSAGES || !shown)}
         <div class="msgs">
           {#each exec.results as r, i (i)}
             {@const q = r.result}
@@ -68,7 +79,7 @@
           {/if}
           {#if omitted > 0}<div class="note">Un script conserva como máximo 20 conjuntos de filas: {omitted} no se incluyeron. Ejecuta esas sentencias por separado para verlos.</div>{/if}
         </div>
-      {:else}
+      {:else if shown}
         <ResultGrid result={shown.result} error="" running={false} {more} />
       {/if}
     </div>

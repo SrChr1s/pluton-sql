@@ -12,7 +12,7 @@
   import { format as formatSql } from 'sql-formatter'
   import { ui } from '../lib/ui.svelte'
 
-  let { value = $bindable(''), driver, index = null, onrun, errorAt = null }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string, offset: number) => void; /** Tramo del texto donde falló la última ejecución. Se quita al editar. */ errorAt?: { from: number; to: number } | null } = $props()
+  let { value = $bindable(''), driver, index = null, onrun, onexplain, errorAt = null }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string, offset: number) => void; /** Pide el plan de la selección o de la sentencia bajo el cursor. */ onexplain?: (sql: string, analyze: boolean) => void; /** Tramo del texto donde falló la última ejecución. Se quita al editar. */ errorAt?: { from: number; to: number } | null } = $props()
 
   // Subrayado del punto del error: lo pone el efecto y lo quita cualquier edición.
   const setErr = StateEffect.define<{ from: number; to: number } | null>()
@@ -90,14 +90,28 @@
     }
   }
 
+  /** Lo que corresponde al cursor: la selección o, sin ella, la sentencia que lo contiene. */
+  function target(v: EditorView): { from: number; to: number } | null {
+    const sel = v.state.selection.main
+    return sel.empty ? statementAt(v.state.doc.toString(), sel.head, driver) : { from: sel.from, to: sel.to }
+  }
+
   // Ctrl/Cmd+Enter ejecuta la selección o, sin ella, la sentencia bajo el cursor.
   const run = (v: EditorView) => {
-    const sel = v.state.selection.main
-    if (!sel.empty) { flash(sel.from, sel.to); onrun(v.state.sliceDoc(sel.from, sel.to), sel.from); return true }
-    const st = statementAt(v.state.doc.toString(), sel.head, driver)
-    if (!st) return true
-    flash(st.from, st.to)
-    onrun(v.state.sliceDoc(st.from, st.to), st.from)
+    const t = target(v)
+    if (!t) return true
+    flash(t.from, t.to)
+    onrun(v.state.sliceDoc(t.from, t.to), t.from)
+    return true
+  }
+
+  /** Pide el plan de la selección o de la sentencia bajo el cursor (analyze la ejecuta de verdad). */
+  export function explain(analyze: boolean): boolean {
+    if (!view || !onexplain) return false
+    const t = target(view)
+    if (!t) return true
+    flash(t.from, t.to)
+    onexplain(view.state.sliceDoc(t.from, t.to), analyze)
     return true
   }
 
@@ -146,7 +160,7 @@
           sql({ dialect: dialects[driver] ?? PostgreSQL, upperCaseKeywords: true }),
           // Se suma a las palabras clave que ya ofrece el lenguaje SQL.
           EditorState.languageData.of(() => [{ autocomplete: schemaSource }]),
-          Prec.highest(keymap.of([{ key: 'Mod-Enter', run }, { key: 'Mod-Shift-Enter', run: runAll }, { key: 'Mod-Shift-f', run: () => format() }])),
+          Prec.highest(keymap.of([{ key: 'Mod-Enter', run }, { key: 'Mod-Shift-Enter', run: runAll }, { key: 'Mod-Shift-f', run: () => format() }, { key: 'Mod-e', run: () => explain(false) }, { key: 'Mod-Shift-e', run: () => explain(true) }])),
           EditorView.updateListener.of((u) => { if (u.docChanged) value = u.state.doc.toString() }),
         ],
       }),

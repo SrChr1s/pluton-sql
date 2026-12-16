@@ -171,6 +171,8 @@ make dev
 
 Los resultados de una consulta se limitan a 1000 filas. Si se truncaron, el pie de la rejilla ofrece **Cargar 1000 más** y **Cargar todo** (hasta 50 000 filas en pantalla): la consulta se vuelve a ejecutar en el servidor y se descartan las filas ya leídas, sin dejar cursores abiertos. Solo se ofrece en consultas de solo lectura (`SELECT`, `WITH`, `VALUES`…; nunca si contienen `INSERT`, `UPDATE`, `DELETE`, `MERGE` o `INTO`) para no repetir una escritura, y sin `ORDER BY` avisa de que el orden puede variar entre lecturas. Para el resultado completo, usa **Exportar**.
 
+**Plan de ejecución:** **Plan** (`Ctrl+E`) muestra cómo ejecutaría el motor la sentencia bajo el cursor o la selección, **sin ejecutarla**, en una pestaña *Plan* junto a los resultados: un árbol plegable con filas estimadas, una barra de coste y el operador más caro resaltado; *Texto* enseña el plan tal como lo devuelve el motor. **Analizar** (`Ctrl+Shift+E`) la **ejecuta de verdad** para añadir filas y tiempos reales por operador, y marca con ×N donde la estimación falló 10 veces o más. Una escritura analizada pide confirmación y se ejecuta dentro de una transacción que se revierte al terminar (si la pestaña tiene una transacción manual abierta, dentro de ella y sin revertirla). MySQL y MariaDB no admiten analizar escrituras; SQLite solo da el plan estimado. Funciona con una sola sentencia a la vez.
+
 ### Dónde se guardan los datos
 
 - **Conexiones:** `connections.json` en el directorio de configuración del usuario (`~/.config/pluton-sql/` en Linux, `%AppData%\pluton-sql\` en Windows). No contiene contraseñas.
