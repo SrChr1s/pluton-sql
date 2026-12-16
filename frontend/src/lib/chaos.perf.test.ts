@@ -4,7 +4,8 @@ import { search } from './palette'
 import { flatten, hottest, rowsMismatch, fmtRows, fmtCost, fmtMs } from './plan'
 import { statementAt, splitStatements } from './statements'
 import { defaultResultIdx, summary, shownResult, needsTabs, abbreviate } from './results'
-import type { PlanNode, ExecResult } from './api'
+import type { ExecResult } from './api'
+import type { PlanNode } from './api'
 
 const time = (f: () => void) => { const t0 = performance.now(); f(); return performance.now() - t0 }
 
@@ -38,9 +39,9 @@ describe('rendimiento y límites (nada debe congelar la interfaz)', () => {
     expect(rank([1, 2, 3], 'x', () => 'x', -5)).toBeDefined()
   })
   it('plan con una cadena de 5000 nodos', () => {
-    let root: PlanNode = { op: 'n', detail: '', rows: 1, cost: 1, actual: false, actualRows: 0, actualMs: 0, loops: 1, children: [] }
+    let root = { op: 'n', detail: '', rows: 1, cost: 1, actual: false, actualRows: 0, actualMs: 0, loops: 1, children: [] } as unknown as PlanNode
     const top = root
-    for (let i = 0; i < 5000; i++) { const c: PlanNode = { ...root, children: [] }; root.children = [c]; root = c }
+    for (let i = 0; i < 5000; i++) { const c = { ...root, children: [] } as PlanNode; root.children = [c]; root = c }
     expect(() => flatten(top)).not.toThrow()
     expect(() => hottest(top)).not.toThrow()
   })
@@ -48,7 +49,7 @@ describe('rendimiento y límites (nada debe congelar la interfaz)', () => {
     for (const v of [NaN, Infinity, -Infinity, -1, 0, 1e300, 1e-300]) {
       expect(() => { fmtRows(v); fmtCost(v); fmtMs(v) }).not.toThrow()
     }
-    const n: PlanNode = { op: '', detail: '', rows: NaN, cost: NaN, actual: true, actualRows: Infinity, actualMs: 0, loops: 0, children: [] }
+    const n = { op: '', detail: '', rows: NaN, cost: NaN, actual: true, actualRows: Infinity, actualMs: 0, loops: 0, children: [] } as unknown as PlanNode
     expect(() => rowsMismatch(n)).not.toThrow()
   })
   it('splitStatements y statementAt con un script de 3 MB', () => {
