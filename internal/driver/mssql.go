@@ -96,6 +96,8 @@ func (mssql) ListTables(ctx context.Context, db *sql.DB, schema string) ([]Table
 	return out, rows.Err()
 }
 
+// ListColumns mira la clave primaria en sys.indexes: cruzar information_schema.table_constraints con key_column_usage
+// recorre las restricciones de toda la base por cada columna (con 3000 tablas, 0,3 s por tabla en vez de 0 ms).
 func (mssql) ListColumns(ctx context.Context, db *sql.DB, schema, table string) ([]ColumnInfo, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT c.column_name,
@@ -105,9 +107,10 @@ func (mssql) ListColumns(ctx context.Context, db *sql.DB, schema, table string) 
 		         THEN c.data_type + '(' + CAST(c.numeric_precision AS varchar(5)) + ',' + CAST(c.numeric_scale AS varchar(5)) + ')'
 		       ELSE c.data_type END,
 		  CASE WHEN c.is_nullable='YES' THEN 1 ELSE 0 END, ISNULL(c.column_default,''),
-		  CASE WHEN EXISTS (SELECT 1 FROM information_schema.table_constraints tc
-		    JOIN information_schema.key_column_usage k ON k.constraint_name=tc.constraint_name AND k.table_schema=tc.table_schema
-		    WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=c.table_schema AND tc.table_name=c.table_name AND k.column_name=c.column_name)
+		  CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i
+		    JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+		    WHERE i.is_primary_key = 1 AND i.object_id = OBJECT_ID(QUOTENAME(c.table_schema) + '.' + QUOTENAME(c.table_name))
+		      AND ic.column_id = COLUMNPROPERTY(i.object_id, c.column_name, 'ColumnId'))
 		  THEN 1 ELSE 0 END,
 		  CASE WHEN COLUMNPROPERTY(OBJECT_ID(QUOTENAME(c.table_schema) + '.' + QUOTENAME(c.table_name)), c.column_name, 'IsIdentity') = 1 THEN 1 ELSE 0 END,
 		  ISNULL((SELECT CAST(ep.value AS nvarchar(4000)) FROM sys.extended_properties ep

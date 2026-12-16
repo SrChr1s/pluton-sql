@@ -109,11 +109,14 @@ func (mysqlDialect) PageSQL(from, where, order string, limit, offset int) (strin
 	return limitOffsetSQL(from, where, order, limit, offset)
 }
 
+// ListAllColumns no cruza columns con information_schema.tables: ese JOIN abre la definición de cada tabla y con 3000
+// tablas tarda 6 s (frente a 0,15 s). Las vistas se detectan con information_schema.views, que es barata.
 func (mysqlDialect) ListAllColumns(ctx context.Context, db *sql.DB) ([]ColumnRef, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT '', c.table_name, t.table_type, c.column_name, c.data_type
+		SELECT '', c.table_name,
+		  CASE WHEN c.table_name IN (SELECT v.table_name FROM information_schema.views v WHERE v.table_schema = DATABASE()) THEN 'VIEW' ELSE 'BASE TABLE' END,
+		  c.column_name, c.data_type
 		FROM information_schema.columns c
-		JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
 		WHERE c.table_schema = DATABASE()
 		ORDER BY c.table_name, c.ordinal_position`)
 	if err != nil {
