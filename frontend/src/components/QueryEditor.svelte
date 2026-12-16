@@ -8,6 +8,9 @@
   import { theme } from '../lib/theme.svelte'
   import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete'
   import { complete, type SchemaIndex, type Suggestion } from '../lib/sqlcomplete'
+  import { statementAt } from '../lib/statements'
+  import { format as formatSql } from 'sql-formatter'
+  import { ui } from '../lib/ui.svelte'
 
   let { value = $bindable(''), driver, index = null, onrun, errorAt = null }: { value: string; driver: string; index?: SchemaIndex | null; onrun: (sql: string, offset: number) => void; /** Tramo del texto donde falló la última ejecución. Se quita al editar. */ errorAt?: { from: number; to: number } | null } = $props()
 
@@ -23,6 +26,25 @@
     },
     provide: (f) => EditorView.decorations.from(f),
   })
+
+  // Destello del tramo que se acaba de ejecutar: confirma qué sentencia se envió.
+  const setFlash = StateEffect.define<{ from: number; to: number } | null>()
+  const flashMark = Decoration.mark({ class: 'cm-runflash' })
+  const flashField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(d, tr) {
+      d = d.map(tr.changes)
+      for (const e of tr.effects) if (e.is(setFlash)) d = e.value && e.value.to > e.value.from ? Decoration.set([flashMark.range(e.value.from, e.value.to)]) : Decoration.none
+      return d
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  let flashTimer: ReturnType<typeof setTimeout> | undefined
+  function flash(from: number, to: number) {
+    view.dispatch({ effects: setFlash.of({ from, to }) })
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => view?.dispatch({ effects: setFlash.of(null) }), 600)
+  }
 
   /** Lleva el cursor al error y enfoca el editor. */
   export function goto() {
@@ -43,6 +65,7 @@
     '.cm-gutters': { backgroundColor: 'var(--surface)', color: 'var(--muted)', border: 'none' },
     '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--hover)' },
     '&.cm-focused': { outline: 'none' },
+    '.cm-runflash': { backgroundColor: 'var(--accent-soft)', borderRadius: '2px' },
     '.cm-sqlerr': { textDecoration: 'underline wavy var(--danger)', textUnderlineOffset: '3px', backgroundColor: 'color-mix(in srgb, var(--danger) 16%, transparent)' },
   })
   // Prec.highest: que el fondo y las fuentes de la app prevalezcan sobre los de One Dark.
@@ -67,10 +90,46 @@
     }
   }
 
-  // Ctrl/Cmd+Enter ejecuta la selección, o todo el texto si no hay selección.
+  // Ctrl/Cmd+Enter ejecuta la selección o, sin ella, la sentencia bajo el cursor.
   const run = (v: EditorView) => {
     const sel = v.state.selection.main
-    onrun(sel.empty ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to), sel.empty ? 0 : sel.from)
+    if (!sel.empty) { flash(sel.from, sel.to); onrun(v.state.sliceDoc(sel.from, sel.to), sel.from); return true }
+    const st = statementAt(v.state.doc.toString(), sel.head, driver)
+    if (!st) return true
+    flash(st.from, st.to)
+    onrun(v.state.sliceDoc(st.from, st.to), st.from)
+    return true
+  }
+
+  // Ctrl/Cmd+Shift+Enter ejecuta la selección o, sin ella, todo el script.
+  const runAll = (v: EditorView) => {
+    const sel = v.state.selection.main
+    if (sel.empty) onrun(v.state.doc.toString(), 0)
+    else { flash(sel.from, sel.to); onrun(v.state.sliceDoc(sel.from, sel.to), sel.from) }
+    return true
+  }
+
+  const formatLang: Record<string, 'postgresql' | 'mysql' | 'sqlite' | 'transactsql'> = { postgres: 'postgresql', mysql: 'mysql', sqlite: 'sqlite', mssql: 'transactsql' }
+
+  /** Da formato a la selección o, sin ella, a todo el texto. Un solo cambio: se deshace con un Ctrl+Z. */
+  export function format(): boolean {
+    if (!view) return false
+    const sel = view.state.selection.main
+    const from = sel.empty ? 0 : sel.from
+    const to = sel.empty ? view.state.doc.length : sel.to
+    const text = view.state.sliceDoc(from, to)
+    if (!text.trim()) return true
+    let out: string
+    try {
+      out = formatSql(text, { language: formatLang[driver] ?? 'sql', tabWidth: 2, keywordCase: 'upper' })
+    } catch (e) {
+      ui.toast('No se pudo dar formato: el SQL tiene una sintaxis que el formateador no entiende.', 'err', { detail: e instanceof Error ? e.message : String(e) })
+      return true
+    }
+    // Se conservan los espacios y saltos de línea de los extremos de lo que se formatea.
+    out = text.match(/^\s*/)![0] + out.trim() + text.match(/\s*$/)![0]
+    if (out !== text) view.dispatch({ changes: { from, to, insert: out }, selection: { anchor: from + out.length }, scrollIntoView: true })
+    view.focus()
     return true
   }
 
@@ -82,11 +141,12 @@
         extensions: [
           basicSetup,
           errField,
+          flashField,
           themeSlot.of(themeExt(theme.resolved === 'dark')),
           sql({ dialect: dialects[driver] ?? PostgreSQL, upperCaseKeywords: true }),
           // Se suma a las palabras clave que ya ofrece el lenguaje SQL.
           EditorState.languageData.of(() => [{ autocomplete: schemaSource }]),
-          Prec.highest(keymap.of([{ key: 'Mod-Enter', run }])),
+          Prec.highest(keymap.of([{ key: 'Mod-Enter', run }, { key: 'Mod-Shift-Enter', run: runAll }, { key: 'Mod-Shift-f', run: () => format() }])),
           EditorView.updateListener.of((u) => { if (u.docChanged) value = u.state.doc.toString() }),
         ],
       }),

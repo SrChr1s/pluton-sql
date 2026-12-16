@@ -1,5 +1,5 @@
 <script lang="ts">
-  let editor = $state<{ goto: () => void }>()
+  let editor = $state<{ goto: () => void; format: () => boolean }>()
   import { untrack } from 'svelte'
   import Icon from './components/Icon.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -154,10 +154,11 @@
               <button class="ghost" title="Abrir un script .sql (Ctrl+O)" onclick={() => ws.openFile()}><Icon name="folder" size={14} /> Abrir</button>
               <button title={q.filePath ? `Guardar en ${q.filePath} (Ctrl+S)` : 'Guardar como archivo .sql (Ctrl+S)'} onclick={() => ws.saveFile(q)}>Guardar</button>
               {#if q.filePath}<button class="ghost" title="Guardar como… (Ctrl+Shift+S)" onclick={() => ws.saveFile(q, true)}>Guardar como…</button>{/if}
+              <button class="ghost" title="Dar formato al SQL: la selección o todo el texto (Ctrl+Shift+F)" onclick={() => editor?.format()}>Formatear</button>
               {#if q.running}
                 <button onclick={() => ws.cancel()}><Icon name="stop" size={12} /> Cancelar</button>
               {:else}
-                <button class="run" title="Ejecuta la selección o todo (Ctrl+Enter)" onclick={() => ws.run()} disabled={!q.sql.trim()}>Ejecutar</button>
+                <button class="run" title="Ejecuta la selección o todo el script (Ctrl+Shift+Enter). Ctrl+Enter ejecuta la sentencia bajo el cursor." onclick={() => ws.run()} disabled={!q.sql.trim()}>Ejecutar</button>
               {/if}
             </div>
           </div>

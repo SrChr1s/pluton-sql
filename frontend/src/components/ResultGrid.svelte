@@ -28,7 +28,9 @@
   const show = (v: unknown) => (v === null || v === undefined ? null : String(v))
   const isNum = (v: unknown) => typeof v === 'number'
   const shortcuts: [string, string[][]][] = [
-    ['Ejecutar', [['Ctrl', 'Enter'], ['F5']]],
+    ['Ejecutar sentencia', [['Ctrl', 'Enter']]],
+    ['Ejecutar todo', [['Ctrl', 'Shift', 'Enter'], ['F5']]],
+    ['Dar formato', [['Ctrl', 'Shift', 'F']]],
     ['Autocompletar', [['Ctrl', 'Espacio']]],
     ['Nueva pestaña', [['Ctrl', 'T']]],
     ['Buscar pestaña', [['Ctrl', 'Shift', 'A']]],
