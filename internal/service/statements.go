@@ -84,6 +84,29 @@ func skipLine(s string, i int) int {
 	return len(s)
 }
 
+// nextWord devuelve en mayúsculas la palabra que sigue a s[i:] (tras espacios), o "".
+func nextWord(s string, i int) string {
+	for i < len(s) && isSpaceByte(s[i]) {
+		i++
+	}
+	j := i
+	for j < len(s) && isWordByte(s[j]) {
+		j++
+	}
+	return strings.ToUpper(s[i:j])
+}
+
+// skipNextWord devuelve la posición siguiente a la palabra que sigue a s[i:].
+func skipNextWord(s string, i int) int {
+	for i < len(s) && isSpaceByte(s[i]) {
+		i++
+	}
+	for i < len(s) && isWordByte(s[i]) {
+		i++
+	}
+	return i
+}
+
 // dollarTag devuelve la etiqueta «$tag$» que abre s[i:], o "" si no es un delimitador de cuerpo ($1 es un parámetro).
 func dollarTag(s string, i int) string {
 	j := i + 1
@@ -108,9 +131,11 @@ func splitBySemicolon(s, drv string) []Stmt {
 	has := false // la sentencia en curso ya tiene código (no solo espacios y comentarios)
 	var first []string
 	isTrigger, inBegin, caseDepth := false, false, 0
+	body, depth := false, 0 // dentro de un cuerpo con «;» (BEGIN ATOMIC, rutina de MySQL): los «;» no separan
 	reset := func(next int) {
 		start, has = next, false
 		first, isTrigger, inBegin, caseDepth = first[:0], false, false, 0
+		body, depth = false, 0
 	}
 	emit := func(end int) {
 		if !has {
@@ -173,7 +198,7 @@ func splitBySemicolon(s, drv string) []Stmt {
 			} else {
 				i = n
 			}
-		case !(isTrigger && inBegin) && strings.HasPrefix(s[i:], delim):
+		case !(isTrigger && inBegin) && !body && strings.HasPrefix(s[i:], delim):
 			emit(i)
 			i += len(delim)
 			reset(i)
@@ -182,6 +207,47 @@ func splitBySemicolon(s, drv string) []Stmt {
 			j := i + 1
 			for j < n && isWordByte(s[j]) {
 				j++
+			}
+			if drv == "postgres" || (drv == "mysql" && delim == ";") {
+				// Cuerpos con «;» dentro y sin $$ ni DELIMITER: BEGIN ATOMIC (PostgreSQL 14+), y en MySQL/MariaDB el BEGIN
+				// de CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT o BEGIN NOT ATOMIC. Se cuentan BEGIN, CASE y END.
+				w := strings.ToUpper(s[i:j])
+				if drv == "mysql" && len(first) < 12 {
+					first = append(first, w)
+				}
+				switch {
+				case w == "BEGIN" && !body:
+					next := nextWord(s, j)
+					if drv == "postgres" {
+						body = next == "ATOMIC"
+					} else if len(first) == 1 {
+						body = next == "NOT" // BEGIN NOT ATOMIC
+					} else if first[0] == "CREATE" {
+						for _, f := range first[1:min(len(first), 7)] {
+							body = body || f == "PROCEDURE" || f == "FUNCTION" || f == "TRIGGER" || f == "EVENT"
+						}
+					}
+					if body {
+						depth = 1
+					}
+				case body && (w == "BEGIN" || w == "CASE"):
+					depth++
+				case body && w == "END":
+					dec := true
+					if drv == "mysql" {
+						switch nextWord(s, j) {
+						case "IF", "LOOP", "WHILE", "REPEAT": // cierran construcciones que no se cuentan al abrir
+							dec = false
+						case "CASE": // END CASE: el CASE de después no abre otro
+							j = skipNextWord(s, j)
+						}
+					}
+					if dec {
+						if depth--; depth <= 0 {
+							body = false
+						}
+					}
+				}
 			}
 			if drv == "sqlite" {
 				w := strings.ToUpper(s[i:j])

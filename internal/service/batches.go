@@ -23,7 +23,7 @@ func splitGoBatches(script string) []batch {
 	var cur strings.Builder
 	pos, curFrom := 0, 0 // pos: inicio de la línea que se procesa; curFrom: inicio del lote en curso
 	flush := func(count int) {
-		if strings.TrimSpace(cur.String()) != "" {
+		if strings.Trim(cur.String(), " \t\n\r\f\v") != "" { // solo espacios ASCII, como el divisor del frontend
 			out = append(out, batch{sql: cur.String(), count: count, from: curFrom})
 		}
 		cur.Reset()

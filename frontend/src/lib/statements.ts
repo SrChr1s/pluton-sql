@@ -35,6 +35,14 @@ function skipLine(s: string, i: number): number {
   return k < 0 ? s.length : k
 }
 
+/** La palabra que sigue a s[i:] (tras espacios), en mayúsculas, o ''. */
+function nextWord(s: string, i: number): string {
+  while (i < s.length && isSpace(s[i])) i++
+  let j = i
+  while (j < s.length && isWordChar(s[j])) j++
+  return s.slice(i, j).toUpperCase()
+}
+
 /** «$tag$» que abre s[i], o '' si no es un delimitador de cuerpo ($1 es un parámetro). */
 function dollarTag(s: string, i: number): string {
   let j = i + 1
@@ -59,7 +67,8 @@ function splitBySemicolon(s: string, drv: string): Span[] {
   let has = false
   let first: string[] = []
   let isTrigger = false, inBegin = false, caseDepth = 0
-  const reset = (next: number) => { start = next; has = false; first = []; isTrigger = inBegin = false; caseDepth = 0 }
+  let body = false, depth = 0 // dentro de un cuerpo con «;» (BEGIN ATOMIC, rutina de MySQL): los «;» no separan
+  const reset = (next: number) => { start = next; has = false; first = []; isTrigger = inBegin = false; caseDepth = 0; body = false; depth = 0 }
   const emit = (end: number) => {
     if (!has) return
     const sp = trimSpan(s, start, end)
@@ -100,7 +109,7 @@ function splitBySemicolon(s: string, drv: string): Span[] {
       const tag = dollarTag(s, i)
       const k = s.indexOf(tag, i + tag.length)
       i = k < 0 ? n : k + tag.length
-    } else if (!(isTrigger && inBegin) && s.startsWith(delim, i)) {
+    } else if (!(isTrigger && inBegin) && !body && s.startsWith(delim, i)) {
       emit(i)
       i += delim.length
       reset(i)
@@ -108,6 +117,30 @@ function splitBySemicolon(s: string, drv: string): Span[] {
       has = true
       let j = i + 1
       while (j < n && isWordChar(s[j])) j++
+      if (drv === 'postgres' || (drv === 'mysql' && delim === ';')) {
+        // Cuerpos con «;» dentro y sin $$ ni DELIMITER (igual que en Go): BEGIN ATOMIC, BEGIN de rutinas de MySQL/MariaDB.
+        const w = s.slice(i, j).toUpperCase()
+        if (drv === 'mysql' && first.length < 12) first.push(w)
+        if (w === 'BEGIN' && !body) {
+          const next = nextWord(s, j)
+          if (drv === 'postgres') body = next === 'ATOMIC'
+          else if (first.length === 1) body = next === 'NOT'
+          else if (first[0] === 'CREATE') body = first.slice(1, 7).some((f) => f === 'PROCEDURE' || f === 'FUNCTION' || f === 'TRIGGER' || f === 'EVENT')
+          if (body) depth = 1
+        } else if (body && (w === 'BEGIN' || w === 'CASE')) depth++
+        else if (body && w === 'END') {
+          let dec = true
+          if (drv === 'mysql') {
+            const next = nextWord(s, j)
+            if (['IF', 'LOOP', 'WHILE', 'REPEAT'].includes(next)) dec = false // cierran construcciones que no se cuentan al abrir
+            else if (next === 'CASE') { // END CASE: el CASE de después no abre otro
+              while (j < n && isSpace(s[j])) j++
+              while (j < n && isWordChar(s[j])) j++
+            }
+          }
+          if (dec && --depth <= 0) body = false
+        }
+      }
       if (drv === 'sqlite') {
         const w = s.slice(i, j).toUpperCase()
         if (first.length < 3) {
@@ -130,7 +163,7 @@ function splitBySemicolon(s: string, drv: string): Span[] {
   return out
 }
 
-const goLine = /^\s*GO(?:\s+(\d+))?\s*(?:--.*)?$/i
+const goLine = /^[\t\n\f\r ]*GO(?:[\t\n\f\r ]+(\d+))?[\t\n\f\r ]*(?:--.*)?$/i // solo espacios ASCII, como el \s de Go (RE2)
 
 /** Lotes de SQL Server separados por líneas GO (igual que splitGoBatches en Go). */
 function splitGoBatches(script: string): Span[] {
