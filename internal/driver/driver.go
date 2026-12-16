@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/SrChr1s/pluton-sql/internal/config"
@@ -162,6 +163,30 @@ func Get(name string) (Dialect, error) {
 // Names lista los motores registrados.
 func Names() []string {
 	return []string{"postgres", "mysql", "sqlite", "mssql"}
+}
+
+// hostPort devuelve host y puerto listos para unir con net.JoinHostPort: quita espacios y corchetes, y si el host
+// trae «:puerto» (un error habitual al escribirlo) lo usa cuando no se indicó puerto aparte. Una dirección IPv6 lleva
+// varios «:» y no se toca.
+func hostPort(p config.ConnectionProfile, def int) (string, string) {
+	host := strings.TrimSpace(p.Host)
+	if len(host) > 1 && host[0] == '[' && host[len(host)-1] == ']' {
+		host = host[1 : len(host)-1]
+	}
+	port := p.Port
+	if strings.Count(host, ":") == 1 {
+		h, ps, _ := strings.Cut(host, ":")
+		if n, err := strconv.Atoi(ps); err == nil && n > 0 && n < 65536 {
+			host = h
+			if port == 0 {
+				port = n
+			}
+		}
+	}
+	if port == 0 {
+		port = def
+	}
+	return host, strconv.Itoa(port)
 }
 
 func pick(database, fallback string) string {

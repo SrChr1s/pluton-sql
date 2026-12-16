@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
@@ -23,15 +24,12 @@ func (postgres) DriverName() string { return "pgx" }
 func (postgres) DefaultPort() int   { return 5432 }
 
 func (postgres) DSN(p config.ConnectionProfile, password, database string) string {
-	port := p.Port
-	if port == 0 {
-		port = 5432
-	}
+	host, port := hostPort(p, 5432)
 	ssl := pick(p.SSLMode, "prefer")
 	u := url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(p.User, password),
-		Host:     fmt.Sprintf("%s:%d", p.Host, port),
+		Host:     net.JoinHostPort(host, port),
 		Path:     "/" + pick(database, pick(p.Database, "postgres")),
 		RawQuery: "sslmode=" + url.QueryEscape(ssl),
 	}

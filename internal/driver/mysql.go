@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 
@@ -20,16 +21,27 @@ func (mysqlDialect) Name() string       { return "mysql" }
 func (mysqlDialect) DriverName() string { return "mysql" }
 func (mysqlDialect) DefaultPort() int   { return 3306 }
 
-func (mysqlDialect) DSN(p config.ConnectionProfile, password, database string) string {
-	port := p.Port
-	if port == 0 {
-		port = 3306
+func (d mysqlDialect) DSN(p config.ConnectionProfile, password, database string) string {
+	return d.config(p, password, database).FormatDSN()
+}
+
+// Open abre el pool con un conector y no con una cadena DSN: el formato DSN de este driver no puede representar un
+// usuario con «:» (lo parte en usuario y contraseña).
+func (d mysqlDialect) Open(p config.ConnectionProfile, password, database string) (*sql.DB, error) {
+	c, err := mysql.NewConnector(d.config(p, password, database))
+	if err != nil {
+		return nil, err
 	}
+	return sql.OpenDB(c), nil
+}
+
+func (mysqlDialect) config(p config.ConnectionProfile, password, database string) *mysql.Config {
+	host, port := hostPort(p, 3306)
 	cfg := mysql.NewConfig()
 	cfg.User = p.User
 	cfg.Passwd = password
 	cfg.Net = "tcp"
-	cfg.Addr = fmt.Sprintf("%s:%d", p.Host, port)
+	cfg.Addr = net.JoinHostPort(host, port)
 	cfg.DBName = pick(database, p.Database)
 	cfg.ParseTime = true
 	// RowsAffected cuenta filas coincidentes y no solo modificadas: un UPDATE que deja
@@ -41,7 +53,7 @@ func (mysqlDialect) DSN(p config.ConnectionProfile, password, database string) s
 			cfg.TLSConfig = name
 		}
 	}
-	return cfg.FormatDSN()
+	return cfg
 }
 
 func (mysqlDialect) ListDatabases(ctx context.Context, db *sql.DB) ([]string, error) {

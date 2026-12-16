@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -31,10 +32,7 @@ func (mssql) DriverName() string { return "sqlserver" }
 func (mssql) DefaultPort() int   { return 1433 }
 
 func (mssql) DSN(p config.ConnectionProfile, password, database string) string {
-	port := p.Port
-	if port == 0 {
-		port = 1433
-	}
+	host, port := hostPort(p, 1433)
 	q := url.Values{}
 	if db := pick(database, p.Database); db != "" {
 		q.Set("database", db)
@@ -52,7 +50,7 @@ func (mssql) DSN(p config.ConnectionProfile, password, database string) string {
 	u := url.URL{
 		Scheme:   "sqlserver",
 		User:     url.UserPassword(p.User, password),
-		Host:     fmt.Sprintf("%s:%d", p.Host, port),
+		Host:     net.JoinHostPort(host, port),
 		RawQuery: q.Encode(),
 	}
 	return u.String()
