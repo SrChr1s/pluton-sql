@@ -22,6 +22,7 @@
   import ScriptDialog from './components/ScriptDialog.svelte'
   import PromptDialog from './components/PromptDialog.svelte'
   import Toasts from './components/Toasts.svelte'
+  import CommandPalette from './components/CommandPalette.svelte'
   import { ui } from './lib/ui.svelte'
   import { ws } from './lib/workspace.svelte'
   import type { Profile } from './lib/api'
@@ -79,6 +80,7 @@
     if (ui.connForm) return
     if (mod && k === 't') { e.preventDefault(); ws.newTab() }
     else if (mod && k === 'w') { e.preventDefault(); if (ws.tab) void ws.close(ws.tab.id) }
+    else if (mod && k === 'p') { e.preventDefault(); ui.palette = ui.palette ? null : { initial: e.shiftKey ? '>' : '' } } // en WebKitGTK, Ctrl+P imprimiría
     else if (mod && e.shiftKey && k === 'a') { e.preventDefault(); ui.tabList = !ui.tabList }
     else if (mod && k === 'b') { e.preventDefault(); sidebarOpen = !sidebarOpen }
     else if (mod && (e.key === 'PageDown' || (e.key === 'Tab' && !e.shiftKey))) { e.preventDefault(); ws.step(1) }
@@ -199,6 +201,11 @@
 {#if ui.exporting}{#key ui.exporting}<ExportDialog source={ui.exporting} oncancel={() => (ui.exporting = null)} />{/key}{/if}
 {#if ui.importing}{#key ui.importing}<ImportDialog target={ui.importing} oncancel={() => (ui.importing = null)} />{/key}{/if}
 {#if ui.scripting}{#key ui.scripting}<ScriptDialog source={ui.scripting} oncancel={() => (ui.scripting = null)} />{/key}{/if}
+{#if ui.palette}
+  {#key ui.palette}
+    <CommandPalette initial={ui.palette.initial} ctx={{ panel: (p) => { panel = p; sidebarOpen = true }, toggleSidebar: () => (sidebarOpen = !sidebarOpen), editor: () => editor }} onclose={() => (ui.palette = null)} />
+  {/key}
+{/if}
 <ConfirmDialog />
 <PromptDialog />
 <Toasts />

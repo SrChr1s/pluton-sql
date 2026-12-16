@@ -36,6 +36,8 @@ class UI {
   importing = $state<ImportTarget | null>(null)
   /** Selector buscable de pestañas abiertas (Ctrl+Shift+A). */
   tabList = $state(false)
+  /** Paleta de comandos (Ctrl+P); initial es el texto con el que se abre (">" para solo acciones). */
+  palette = $state<{ initial: string } | null>(null)
   scripting = $state<ScriptSource | null>(null)
   viewing = $state<CellView | null>(null)
   json = $state<JsonView | null>(null)
