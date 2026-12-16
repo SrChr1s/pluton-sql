@@ -131,15 +131,31 @@ func TestHistoryDeleteAndClear(t *testing.T) {
 	}
 }
 
-func TestHistoryCorruptFileIsReportedNotOverwritten(t *testing.T) {
+// Un archivo ilegible se aparta a .corrupt (no se pierde) y el historial sigue funcionando en lugar de fallar siempre.
+func TestHistoryCorruptFileIsQuarantined(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "h.json")
 	os.WriteFile(path, []byte("{esto no es json"), 0o600)
 	s := NewStore(path)
-	if err := s.Add(Entry{Profile: "p", SQL: "SELECT 1"}); err == nil {
-		t.Fatal("un historial corrupto debe dar error")
+	if err := s.Add(Entry{Profile: "p", SQL: "SELECT 1"}); err != nil {
+		t.Fatalf("el historial debe recuperarse: %v", err)
 	}
-	if data, _ := os.ReadFile(path); string(data) != "{esto no es json" {
-		t.Error("no debe sobrescribir un archivo que no pudo leer (se perdería el historial)")
+	if data, _ := os.ReadFile(path + ".corrupt"); string(data) != "{esto no es json" {
+		t.Error("el original ilegible debe conservarse en .corrupt")
+	}
+	if l, _ := s.List("p", "", 0); len(l) != 1 {
+		t.Errorf("la entrada nueva debe guardarse: %d", len(l))
+	}
+}
+
+func TestSavedCorruptFileIsQuarantined(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	os.WriteFile(path, []byte("[{\"id\":"), 0o600)
+	s := NewSavedStore(path)
+	if _, err := s.Save(Saved{Name: "a", SQL: "SELECT 1"}); err != nil {
+		t.Fatalf("las consultas guardadas deben recuperarse: %v", err)
+	}
+	if data, _ := os.ReadFile(path + ".corrupt"); string(data) != "[{\"id\":" {
+		t.Error("el original ilegible debe conservarse en .corrupt")
 	}
 }
 

@@ -7,6 +7,7 @@ package history
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,8 @@ const (
 	// MaxPerProfile y MaxTotal acotan el tamaño del historial; se descartan las entradas más antiguas.
 	MaxPerProfile = 500
 	MaxTotal      = 3000
+	// MaxSavedBytes limita una consulta guardada. Es dato del usuario: si no cabe se rechaza, no se recorta.
+	MaxSavedBytes = 4 << 20
 )
 
 // Entry es una ejecución registrada.
@@ -70,6 +73,12 @@ func readJSON(path string, v any) error {
 	return json.Unmarshal(data, v)
 }
 
+// quarantine aparta un archivo ilegible (p. ej. truncado por un corte de luz) a «.corrupt» para que el
+// almacén empiece vacío en lugar de fallar en cada ejecución; el original queda ahí por si se quiere recuperar.
+func quarantine(path string) error {
+	return os.Rename(path, path+".corrupt")
+}
+
 // Store es el historial de ejecuciones.
 type Store struct {
 	mu      sync.Mutex
@@ -85,7 +94,10 @@ func (s *Store) load() error {
 		return nil
 	}
 	if err := readJSON(s.path, &s.entries); err != nil {
-		return err
+		s.entries = nil
+		if rerr := quarantine(s.path); rerr != nil {
+			return err
+		}
 	}
 	s.loaded = true
 	return nil
@@ -238,7 +250,10 @@ func (s *SavedStore) load() error {
 		return nil
 	}
 	if err := readJSON(s.path, &s.items); err != nil {
-		return err
+		s.items = nil
+		if rerr := quarantine(s.path); rerr != nil {
+			return err
+		}
 	}
 	s.loaded = true
 	return nil
@@ -253,12 +268,15 @@ func (s *SavedStore) Save(q Saved) (Saved, error) {
 	if strings.TrimSpace(q.SQL) == "" {
 		return q, errors.New("no hay SQL que guardar")
 	}
-	q.SQL = truncate(q.SQL)
+	if len(q.SQL) > MaxSavedBytes {
+		return q, fmt.Errorf("la consulta pesa %d MB y el límite para guardarla es %d MB: guárdala como archivo .sql", len(q.SQL)>>20, MaxSavedBytes>>20)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.load(); err != nil {
 		return q, err
 	}
+	prev := append([]Saved(nil), s.items...) // para volver atrás si no se puede escribir
 	for _, x := range s.items {
 		if x.ID != q.ID && strings.EqualFold(x.Name, q.Name) {
 			return q, errors.New("ya existe una consulta guardada con ese nombre")
@@ -279,7 +297,11 @@ func (s *SavedStore) Save(q Saved) (Saved, error) {
 			s.items = append(s.items, q)
 		}
 	}
-	return q, writeJSON(s.path, s.items)
+	if err := writeJSON(s.path, s.items); err != nil {
+		s.items = prev
+		return q, err
+	}
+	return q, nil
 }
 
 // List devuelve las consultas ordenadas por nombre.
@@ -302,8 +324,13 @@ func (s *SavedStore) Delete(id string) error {
 	}
 	for i, x := range s.items {
 		if x.ID == id {
+			prev := append([]Saved(nil), s.items...)
 			s.items = append(s.items[:i], s.items[i+1:]...)
-			return writeJSON(s.path, s.items)
+			if err := writeJSON(s.path, s.items); err != nil {
+				s.items = prev
+				return err
+			}
+			return nil
 		}
 	}
 	return nil
