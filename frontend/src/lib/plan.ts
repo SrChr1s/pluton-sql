@@ -9,7 +9,15 @@ export function selfCost(n: PlanNode): number {
 
 /** Todos los nodos, en el orden en que se dibujan. */
 export function flatten(root: PlanNode): PlanNode[] {
-  return [root, ...root.children.flatMap(flatten)]
+  // Iterativo: un plan muy hondo no debe agotar la pila.
+  const out: PlanNode[] = []
+  const stack = [root]
+  while (stack.length) {
+    const n = stack.pop()!
+    out.push(n)
+    for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i])
+  }
+  return out
 }
 
 /** El operador que más coste propio tiene (null si el motor no da costes). */

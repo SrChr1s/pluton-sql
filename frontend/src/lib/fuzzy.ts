@@ -34,6 +34,8 @@ export function fuzzy(query: string, text: string): Match | null {
   const NEG = -Infinity
   const best: number[][] = Array.from({ length: m }, () => new Array(n).fill(NEG))
   const from: number[][] = Array.from({ length: m }, () => new Array(n).fill(-1))
+  // pre[j]: mejor best[j][p] entre los p recorridos hasta ahora (next es el siguiente por recorrer).
+  const pre = Array.from({ length: m }, () => ({ next: 0, val: NEG, arg: -1 }))
   for (let j = 0; j < m; j++) {
     for (let i = j; i < n; i++) {
       if (t[i] !== q[j]) continue
@@ -42,9 +44,17 @@ export function fuzzy(query: string, text: string): Match | null {
         best[0][i] = base - Math.min(i, 10) * 0.3 // empezar tarde resta un poco
         continue
       }
+      // Una separación de 6 o más cuesta siempre lo mismo (-3): para esos p basta el mejor de todos ellos, que se
+      // va acumulando, y solo se miran uno a uno los 6 más cercanos. Da lo mismo que recorrerlos todos, en O(n).
       let top = NEG
       let arg = -1
-      for (let p = j - 1; p < i; p++) {
+      const far = i - 7 // el p más cercano con separación >= 6
+      while (pre[j - 1].next <= far) {
+        const p = pre[j - 1].next++
+        if (best[j - 1][p] > pre[j - 1].val) { pre[j - 1].val = best[j - 1][p]; pre[j - 1].arg = p }
+      }
+      if (pre[j - 1].arg >= 0) { top = pre[j - 1].val - 3; arg = pre[j - 1].arg }
+      for (let p = Math.max(j - 1, far + 1); p < i; p++) {
         if (best[j - 1][p] === NEG) continue
         const gap = i - p - 1
         const s = best[j - 1][p] + (gap === 0 ? 6 : -Math.min(gap, 6) * 0.5)
