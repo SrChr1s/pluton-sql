@@ -1,6 +1,8 @@
 package service
 
 import (
+	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -132,5 +134,79 @@ func TestExecuteOmitsRowsPastTheLimit(t *testing.T) {
 	}
 	if got := res.Results[maxKeptResults].Result; len(got.Rows) != 0 || len(got.Columns) != 1 {
 		t.Errorf("el omitido conserva las columnas y no las filas: %+v", got)
+	}
+}
+
+func bigTable(t *testing.T, n int) (*QueryService, *sql.DB) {
+	t.Helper()
+	_, db := newData(t)
+	if _, err := db.Exec("CREATE TABLE big (n INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(fmt.Sprintf("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < %d) INSERT INTO big SELECT n FROM c", n)); err != nil {
+		t.Fatal(err)
+	}
+	return NewQueryService(fakePools{db, mustDialect(t)}, nil), db
+}
+
+func TestFetchMorePagesThroughAResult(t *testing.T) {
+	q, _ := bigTable(t, 2500)
+	res, err := q.Execute("q", "p", "", "SELECT n FROM big ORDER BY n")
+	if err != nil || res.Error != "" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	first := res.Results[0]
+	if !first.Result.Truncated || !first.Reloadable || len(first.Result.Rows) != DefaultRowLimit {
+		t.Fatalf("el primer tramo debe quedar truncado y recargable: %+v", first.Reloadable)
+	}
+
+	more, err := q.FetchMore("f1", "p", "", first.SQL, 1000, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(more.Rows) != 1000 || !more.Truncated || more.Rows[0][0] != int64(1001) || more.Rows[999][0] != int64(2000) {
+		t.Errorf("segundo tramo: %d filas, truncado=%v, primera=%v", len(more.Rows), more.Truncated, more.Rows[0][0])
+	}
+	last, err := q.FetchMore("f2", "p", "", first.SQL, 2000, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Rows) != 500 || last.Truncated || last.Rows[499][0] != int64(2500) {
+		t.Errorf("último tramo: %d filas, truncado=%v", len(last.Rows), last.Truncated)
+	}
+	if len(last.Columns) != 1 {
+		t.Errorf("columnas: %v", last.Columns)
+	}
+	// Más allá del final: vacío, sin error.
+	if end, err := q.FetchMore("f3", "p", "", first.SQL, 5000, 1000); err != nil || len(end.Rows) != 0 {
+		t.Errorf("después del final: %v %+v", err, end)
+	}
+}
+
+func TestFetchMoreRefusesWrites(t *testing.T) {
+	q, db := bigTable(t, 10)
+	for _, sqlText := range []string{"DELETE FROM big", "SELECT 1; SELECT 2", "UPDATE big SET n = 0"} {
+		if _, err := q.FetchMore("f", "p", "", sqlText, 0, 10); err == nil {
+			t.Errorf("%q debía rechazarse", sqlText)
+		}
+	}
+	var n int
+	db.QueryRow("SELECT count(*) FROM big").Scan(&n)
+	if n != 10 {
+		t.Errorf("no debe haber escrito nada: %d filas", n)
+	}
+	if _, err := q.FetchMore("f", "p", "", "SELECT n FROM big", MaxLoadRows, 1); err == nil {
+		t.Error("más allá del tope de filas debe fallar")
+	}
+	if _, err := q.FetchMore("f", "p", "", "SELECT n FROM big", -1, 10); err == nil {
+		t.Error("un desplazamiento negativo debe fallar")
+	}
+}
+
+func TestReloadableOnlyForTruncatedReadOnly(t *testing.T) {
+	q, _ := bigTable(t, 1500)
+	res, _ := q.Execute("q", "p", "", "SELECT n FROM big; SELECT 1; INSERT INTO big SELECT n FROM big")
+	if len(res.Results) != 3 || !res.Results[0].Reloadable || res.Results[1].Reloadable || res.Results[2].Reloadable {
+		t.Errorf("reloadable: %+v", res.Results)
 	}
 }

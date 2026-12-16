@@ -9,3 +9,7 @@ export function Cancel(arg1) {
 export function Execute(arg1, arg2, arg3, arg4) {
   return window['go']['service']['QueryService']['Execute'](arg1, arg2, arg3, arg4);
 }
+
+export function FetchMore(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['service']['QueryService']['FetchMore'](arg1, arg2, arg3, arg4, arg5, arg6);
+}

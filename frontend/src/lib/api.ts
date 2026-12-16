@@ -79,6 +79,7 @@ export const api = {
   diagram: Schema.Diagram,
   indexes: list(Schema.Indexes),
   execute: Query.Execute,
+  fetchMore: Query.FetchMore,
   cancel: Query.Cancel,
   describeTable: Structure.Describe,
   previewSchema: SchemaEdit.Preview,

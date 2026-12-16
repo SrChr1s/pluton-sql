@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -34,7 +36,13 @@ type StmtResult struct {
 	SQL    string      `json:"sql"`
 	From   int         `json:"from"` // posición de la sentencia en el texto ejecutado, en unidades UTF-16
 	Result QueryResult `json:"result"`
+	// Reloadable: el resultado está truncado y la sentencia es de solo lectura, así que FetchMore puede
+	// pedir el resto volviéndola a ejecutar.
+	Reloadable bool `json:"reloadable"`
 }
+
+// MaxLoadRows es el tope de filas de un resultado que se pueden traer con FetchMore.
+const MaxLoadRows = 50000
 
 // ExecResult agrupa lo que produjo un script. Un fallo no descarta lo ya ejecutado: Error va aquí dentro
 // (y no como error de Go, que Wails entregaría sin datos) para conservar los resultados anteriores.
@@ -66,18 +74,73 @@ func NewQueryService(pools Pools, rec Recorder) *QueryService {
 	return &QueryService{pools: pools, rec: rec, running: map[string]context.CancelFunc{}}
 }
 
-// Execute ejecuta sqlText, que puede traer varias sentencias. queryID lo elige el frontend para poder cancelar.
-func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*ExecResult, error) {
+// track registra queryID para poder cancelarlo con Cancel; done lo libera.
+func (s *QueryService) track(queryID string) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.running[queryID] = cancel
 	s.mu.Unlock()
-	defer func() {
+	return ctx, func() {
 		cancel()
 		s.mu.Lock()
 		delete(s.running, queryID)
 		s.mu.Unlock()
-	}()
+	}
+}
+
+// FetchMore devuelve hasta limit filas de sqlText a partir de la fila offset. No guarda un cursor abierto
+// en el servidor: vuelve a ejecutar la sentencia y descarta las offset primeras, así no retiene conexiones
+// ni bloqueos. Por eso solo acepta una consulta de solo lectura. El total de filas de un resultado no pasa de MaxLoadRows.
+func (s *QueryService) FetchMore(queryID, profileID, database, sqlText string, offset, limit int) (*QueryResult, error) {
+	if offset < 0 || limit < 1 {
+		return nil, errors.New("rango de filas no válido")
+	}
+	limit = min(limit, MaxLoadRows-offset)
+	if limit < 1 {
+		return nil, fmt.Errorf("se alcanzó el máximo de %d filas en pantalla; exporta el resultado para tenerlo completo", MaxLoadRows)
+	}
+	ctx, done := s.track(queryID)
+	defer done()
+	db, d, err := s.pools.Get(ctx, profileID, database)
+	if err != nil {
+		return nil, err
+	}
+	stmts := splitStatements(sqlText, d.Name())
+	if len(stmts) != 1 || stmts[0].Count != 1 || !isReadOnlySelect(stmts[0].SQL, d.Name()) {
+		return nil, errors.New("solo se pueden cargar más filas de una consulta de solo lectura (un SELECT)")
+	}
+	start := time.Now()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	rows, err := conn.QueryContext(ctx, stmts[0].SQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	res := &QueryResult{Columns: []string{}, Rows: [][]any{}, IsQuery: true}
+	for i := 0; i < offset; i++ {
+		if !rows.Next() { // el resultado cambió y ya no hay tantas filas
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+			res.Columns, _ = rows.Columns()
+			return res, nil
+		}
+	}
+	if err := readRows(rows, res, limit); err != nil {
+		return nil, err
+	}
+	res.DurationMs = time.Since(start).Milliseconds()
+	return res, nil
+}
+
+// Execute ejecuta sqlText, que puede traer varias sentencias. queryID lo elige el frontend para poder cancelar.
+func (s *QueryService) Execute(queryID, profileID, database, sqlText string) (*ExecResult, error) {
+	ctx, done := s.track(queryID)
+	defer done()
 
 	db, d, err := s.pools.Get(ctx, profileID, database)
 	if err != nil {
@@ -145,9 +208,11 @@ func (s *QueryService) runScript(ctx context.Context, db *sql.DB, drv, script st
 				return res
 			}
 			ms := time.Since(t0).Milliseconds()
-			for _, r := range rs {
+			for k, r := range rs {
 				r.DurationMs = ms
-				res.Results = append(res.Results, StmtResult{SQL: st.SQL, From: pos[i], Result: r})
+				// Solo el primer conjunto de filas de una sentencia se puede volver a pedir (en SQL Server, un lote trae varios).
+				reload := r.Truncated && k == 0 && isReadOnlySelect(st.SQL, drv)
+				res.Results = append(res.Results, StmtResult{SQL: st.SQL, From: pos[i], Result: r, Reloadable: reload})
 			}
 		}
 	}

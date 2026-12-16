@@ -6,13 +6,19 @@
   import { isNumericColumn } from '../lib/grid'
   import ErrorBox from './ErrorBox.svelte'
   import { affected } from '../lib/plural'
+  import { MAX_LOAD_ROWS } from '../lib/results'
   import type { QueryResult } from '../lib/api'
-  let { result, error, errorPos = null, running, onjump }: { result: QueryResult | null; error: string; errorPos?: { line: number; col: number } | null; running: boolean; onjump?: () => void } = $props()
+  let { result, error, errorPos = null, running, onjump, more }: {
+    result: QueryResult | null; error: string; errorPos?: { line: number; col: number } | null; running: boolean; onjump?: () => void
+    /** Si el resultado truncado se puede ampliar volviendo a ejecutar la consulta. */
+    more?: { loading: boolean; unordered: boolean; onload: (all: boolean) => void }
+  } = $props()
 
   const win = new RowWindow()
   win.rowH = 21
   const rng = $derived(win.range(result?.rows.length ?? 0))
-  $effect(() => { result; win.reset() })
+  // Al ampliar un resultado las columnas son las mismas: se conserva el desplazamiento.
+  $effect(() => { result?.columns; win.reset() })
   const widths = $derived(result?.isQuery ? columnWidths(result.columns, result.rows) : [])
   const numeric = $derived(result?.isQuery ? result.columns.map((_, i) => isNumericColumn(result.rows.map((r) => r[i]))) : [])
   // Doble clic: en el número de fila abre la fila completa como JSON; en una celda con JSON, esa celda.
@@ -81,7 +87,20 @@
         </tbody>
       </table>
     </div>
-    {#if result.truncated}<div class="foot">Resultado truncado a {result.rows.length} filas.</div>{/if}
+    {#if result.truncated}
+      <div class="foot">
+        <span>Resultado truncado a {result.rows.length.toLocaleString('es')} filas.</span>
+        {#if more && result.rows.length < MAX_LOAD_ROWS}
+          <button class="ghost" disabled={more.loading} onclick={() => more.onload(false)} title="Vuelve a ejecutar la consulta y añade las 1000 filas siguientes">{more.loading ? 'Cargando…' : 'Cargar 1000 más'}</button>
+          <button class="ghost" disabled={more.loading} onclick={() => more.onload(true)} title="Trae las filas que faltan, hasta {MAX_LOAD_ROWS.toLocaleString('es')}">Cargar todo</button>
+          {#if more.unordered}<span class="note">Sin ORDER BY el orden puede variar entre lecturas.</span>{/if}
+        {:else if result.rows.length >= MAX_LOAD_ROWS}
+          <span class="note">Límite de {MAX_LOAD_ROWS.toLocaleString('es')} filas en pantalla: exporta el resultado para tenerlo completo.</span>
+        {:else}
+          <span class="note">Exporta el resultado para tenerlo completo.</span>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -103,9 +122,11 @@
   th.n { z-index: 3; }
   .num { text-align: right; }
   .null { color: var(--muted); font-style: italic; opacity: .7; }
-  .foot { padding: 4px 12px; background: var(--surface-2); border-top: 1px solid var(--border); color: var(--warn); font-size: 12px; }
+  .foot { display: flex; align-items: center; gap: 8px; padding: 3px 12px; background: var(--surface-2); border-top: 1px solid var(--border); color: var(--warn); font-size: 12px; }
   .msg { display: flex; align-items: center; justify-content: center; gap: 10px; height: 100%; padding: 16px; color: var(--muted); text-align: center; }
   .msg.hint { flex-direction: column; gap: 8px; }
   .msg.ok { color: var(--ok); }
   .msg.err { justify-content: flex-start; align-items: flex-start; color: var(--danger); overflow: auto; }
+  .foot button { padding: 1px 8px; font-size: 12px; color: var(--accent); }
+  .foot .note { color: var(--muted); }
 </style>

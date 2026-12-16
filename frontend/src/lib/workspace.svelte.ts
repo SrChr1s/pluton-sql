@@ -1,7 +1,7 @@
 import { setProfileLookup, confirmSql } from './writeguard'
 import { explainError, errorPosition, lineCol, type ErrorPos } from './errors'
 import { api, errMsg, type Profile, type Routine, type ExecResult, type Workspace as WorkspaceInfo } from './api'
-import { defaultResultIdx, changesSchema, MESSAGES } from './results'
+import { defaultResultIdx, changesSchema, shownResult, MESSAGES, MAX_LOAD_ROWS } from './results'
 import { TableState, type TableLocation } from './table.svelte'
 import { DiagramState } from './diagram.svelte'
 import { quoteIdent } from './sql'
@@ -24,6 +24,8 @@ export type QueryTab = {
   /** Dónde falló el SQL, como posición en el texto del editor (null si no se sabe o el texto cambió). */
   errorPos: ErrorPos | null
   running: boolean
+  /** Trayendo más filas del resultado visible. */
+  loadingMore: boolean
   queryId: string
   /** Archivo .sql asociado ('' = consulta sin archivo). savedSql es lo último guardado/abierto, para detectar cambios. */
   filePath: string
@@ -358,7 +360,7 @@ class Workspace {
       title: opts.title ?? this.freeTitle(),
       sql: opts.sql ?? '',
       database: opts.database ?? this.treeDb,
-      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, queryId: '',
+      bound: false, exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, queryId: '',
       filePath: '', savedSql: '', crlf: false, lastSql: '',
     })
   }
@@ -451,7 +453,30 @@ class Workspace {
 
   cancel() {
     const t = this.queryTab
-    if (t?.running) api.cancel(t.queryId)
+    if (t?.running || t?.loadingMore) api.cancel(t.queryId)
+  }
+
+  /** Trae más filas del resultado visible (si all, hasta el tope) y las añade a la rejilla. */
+  async loadMore(all: boolean) {
+    const t = this.queryTab
+    const p = this.active
+    if (!t || !p || t.running || t.loadingMore || !t.exec) return
+    const sr = shownResult(t.exec, t.resultIdx)
+    if (!sr?.reloadable) return
+    const have = sr.result.rows.length
+    t.loadingMore = true
+    t.queryId = crypto.randomUUID()
+    try {
+      const more = await api.fetchMore(t.queryId, p.id, t.database, sr.sql, have, all ? MAX_LOAD_ROWS - have : 1000)
+      if (t.exec) {
+        // exec no es reactivo por dentro (miles de celdas): se sustituye por una copia con el resultado ampliado.
+        const grown = { ...sr, reloadable: more.truncated, result: { ...sr.result, rows: sr.result.rows.concat(more.rows), truncated: more.truncated } }
+        t.exec = Object.assign(Object.create(null), t.exec, { results: t.exec.results.map((r) => (r === sr ? grown : r)) })
+      }
+    } catch (e) {
+      ui.toast(`No se pudieron cargar más filas: ${errMsg(e)}`, 'err')
+    }
+    t.loadingMore = false
   }
 
   /** Abre un script .sql en una pestaña nueva (si ya está abierto, solo la selecciona). */
@@ -638,7 +663,7 @@ class Workspace {
       const raw = JSON.parse(saved) as Pick<QueryTab, 'title' | 'sql' | 'database' | 'filePath' | 'savedSql' | 'crlf'>[]
       return raw.map((r): QueryTab => ({
         kind: 'query', id: crypto.randomUUID(), title: r.title, sql: r.sql, database: '', bound: false, // se entra siempre a la base del perfil, no a la última usada
-        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, queryId: '',
+        exec: null, resultIdx: MESSAGES, error: '', errorPos: null, running: false, loadingMore: false, queryId: '',
         filePath: r.filePath ?? '', savedSql: r.savedSql ?? '', crlf: r.crlf ?? false, lastSql: '',
       }))
     } catch {

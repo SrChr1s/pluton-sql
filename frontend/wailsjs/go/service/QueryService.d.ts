@@ -5,3 +5,5 @@ import {service} from '../models';
 export function Cancel(arg1:string):Promise<void>;
 
 export function Execute(arg1:string,arg2:string,arg3:string,arg4:string):Promise<service.ExecResult>;
+
+export function FetchMore(arg1:string,arg2:string,arg3:string,arg4:string,arg5:number,arg6:number):Promise<service.QueryResult>;

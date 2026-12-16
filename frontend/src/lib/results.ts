@@ -2,6 +2,15 @@
 // pestañas y los textos de resumen. Módulo puro.
 import type { ExecResult, StmtResult } from './api'
 import { rows, affected } from './plural'
+import { stripSql } from './writeguard'
+
+/** Tope de filas de un resultado en pantalla (el mismo que MaxLoadRows del backend). */
+export const MAX_LOAD_ROWS = 50000
+
+/** ¿La consulta fija el orden? Sin ORDER BY, dos lecturas pueden dar las filas en distinto orden. */
+export function hasOrderBy(sql: string): boolean {
+  return /\border\s+by\b/i.test(stripSql(sql))
+}
 
 /** Índice de la pestaña «Mensajes» (las demás son posiciones en `exec.results`). */
 export const MESSAGES = -1

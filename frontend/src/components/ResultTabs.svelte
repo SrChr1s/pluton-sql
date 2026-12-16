@@ -2,13 +2,13 @@
   import ResultGrid from './ResultGrid.svelte'
   import ErrorBox from './ErrorBox.svelte'
   import Icon from './Icon.svelte'
-  import { MESSAGES, needsTabs, rowResults, shownResult, abbreviate } from '../lib/results'
+  import { MESSAGES, needsTabs, rowResults, shownResult, abbreviate, hasOrderBy } from '../lib/results'
   import { rows, affected } from '../lib/plural'
   import type { ExecResult } from '../lib/api'
 
   // Resultados de una ejecución. Con una sola sentencia es la rejilla de siempre; con varias, una pestaña por cada
   // conjunto de filas y una de «Mensajes» con lo que hizo cada sentencia (y el error, si lo hubo).
-  let { exec, error, errorPos = null, running, idx = $bindable(MESSAGES), onjump }: {
+  let { exec, error, errorPos = null, running, idx = $bindable(MESSAGES), onjump, loadingMore = false, onmore }: {
     exec: ExecResult | null
     /** Error que no vino de una sentencia (p. ej. no se pudo conectar). */
     error: string
@@ -16,11 +16,15 @@
     running: boolean
     idx?: number
     onjump?: () => void
+    loadingMore?: boolean
+    /** Trae más filas del resultado visible (all = hasta el tope). */
+    onmore?: (all: boolean) => void
   } = $props()
 
   const tabs = $derived(!running && !!exec && needsTabs(exec))
   const rowIdx = $derived(exec ? rowResults(exec) : [])
   const shown = $derived(shownResult(exec, idx))
+  const more = $derived(shown?.reloadable && onmore ? { loading: loadingMore, unordered: !hasOrderBy(shown.sql), onload: onmore } : undefined)
   const omitted = $derived(exec ? exec.results.filter((r) => r.result.omitted).length : 0)
 </script>
 
@@ -65,14 +69,14 @@
           {#if omitted > 0}<div class="note">Un script conserva como máximo 20 conjuntos de filas: {omitted} no se incluyeron. Ejecuta esas sentencias por separado para verlos.</div>{/if}
         </div>
       {:else}
-        <ResultGrid result={shown.result} error="" running={false} />
+        <ResultGrid result={shown.result} error="" running={false} {more} />
       {/if}
     </div>
   </div>
 {:else if exec && !running && exec.stmtTotal === 0 && !exec.error}
   <div class="empty"><Icon name="orbit" size={20} /><span>No hay nada que ejecutar: el texto solo tiene comentarios o espacios.</span></div>
 {:else}
-  <ResultGrid result={shown?.result ?? null} {error} {errorPos} {running} {onjump} />
+  <ResultGrid result={shown?.result ?? null} {error} {errorPos} {running} {onjump} {more} />
 {/if}
 
 <style>

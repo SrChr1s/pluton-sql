@@ -44,3 +44,32 @@ func TestUTF16Offsets(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestIsReadOnlySelect(t *testing.T) {
+	cases := map[string]bool{
+		"SELECT * FROM t":                                            true,
+		"  -- x\nselect 1":                                           true,
+		"WITH a AS (SELECT 1) SELECT * FROM a":                       true,
+		"SELECT 'DELETE FROM t' AS s":                                true,
+		"SELECT \"update\" FROM t":                                   true,
+		"SELECT updated_at, replace(a, 'x', 'y') FROM t":             true,
+		"SELECT $$ INSERT $$":                                        true,
+		"/* DELETE */ SELECT 1":                                      true,
+		"VALUES (1), (2)":                                            true,
+		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d":      false,
+		"WITH u AS (UPDATE t SET a = 1 RETURNING a) SELECT * FROM u": false,
+		"SELECT * INTO nueva FROM t":                                 false,
+		"SELECT * FROM t FOR UPDATE":                                 false,
+		"INSERT INTO t VALUES (1) RETURNING id":                      false,
+		"UPDATE t SET a = 1":                                         false,
+		"EXPLAIN ANALYZE DELETE FROM t":                              false,
+		"CALL f()":                                                   false,
+		"":                                                           false,
+		"-- solo un comentario":                                      false,
+	}
+	for q, want := range cases {
+		if got := isReadOnlySelect(q, "postgres"); got != want {
+			t.Errorf("isReadOnlySelect(%q) = %v, want %v", q, got, want)
+		}
+	}
+}

@@ -488,6 +488,7 @@ export namespace service {
 	    sql: string;
 	    from: number;
 	    result: QueryResult;
+	    reloadable: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new StmtResult(source);
@@ -498,6 +499,7 @@ export namespace service {
 	        this.sql = source["sql"];
 	        this.from = source["from"];
 	        this.result = this.convertValues(source["result"], QueryResult);
+	        this.reloadable = source["reloadable"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

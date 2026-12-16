@@ -163,7 +163,7 @@
             </div>
           </div>
           <div class="hsplit" role="separator" aria-orientation="horizontal" aria-label="Redimensionar editor" onpointerdown={(e) => drag(e, 'y')}></div>
-          <div class="results"><ResultTabs exec={q.exec} error={q.error} errorPos={q.errorPos} running={q.running} bind:idx={q.resultIdx} onjump={() => editor?.goto()} /></div>
+          <div class="results"><ResultTabs exec={q.exec} error={q.error} errorPos={q.errorPos} running={q.running} bind:idx={q.resultIdx} onjump={() => editor?.goto()} loadingMore={q.loadingMore} onmore={(all) => ws.loadMore(all)} /></div>
         </div>
       {:else if ws.dataTab}
         {#key ws.dataTab.id}<TableView tab={ws.dataTab} />{/key}

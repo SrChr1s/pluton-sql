@@ -234,3 +234,72 @@ func utf16Offsets(s string, from []int) []int {
 	}
 	return out
 }
+
+// sqlWords devuelve las palabras de la sentencia en mayúsculas, sin las que están dentro de cadenas,
+// identificadores entre comillas ni comentarios.
+func sqlWords(s, drv string) []string {
+	var out []string
+	n := len(s)
+	for i := 0; i < n; {
+		c := s[i]
+		switch {
+		case c == '-' && i+1 < n && s[i+1] == '-':
+			i = skipLine(s, i)
+		case c == '#' && drv == "mysql":
+			i = skipLine(s, i)
+		case c == '/' && i+1 < n && s[i+1] == '*':
+			i = skipBlockComment(s, i, drv == "postgres")
+		case c == '\'':
+			esc := drv == "mysql" || (drv == "postgres" && i > 0 && (s[i-1] == 'E' || s[i-1] == 'e'))
+			i = skipQuoted(s, i, '\'', esc)
+		case c == '"':
+			i = skipQuoted(s, i, '"', drv == "mysql")
+		case c == '`':
+			i = skipQuoted(s, i, '`', false)
+		case c == '[' && (drv == "sqlite" || drv == "mssql"):
+			if k := strings.IndexByte(s[i:], ']'); k >= 0 {
+				i += k + 1
+			} else {
+				i = n
+			}
+		case c == '$' && drv == "postgres" && (i == 0 || !isWordByte(s[i-1])) && dollarTag(s, i) != "":
+			tag := dollarTag(s, i)
+			if k := strings.Index(s[i+len(tag):], tag); k >= 0 {
+				i += len(tag) + k + len(tag)
+			} else {
+				i = n
+			}
+		case isWordStart(c):
+			j := i + 1
+			for j < n && isWordByte(s[j]) {
+				j++
+			}
+			out = append(out, strings.ToUpper(s[i:j]))
+			i = j
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+// isReadOnlySelect dice si volver a ejecutar la sentencia es inocuo: empieza como una consulta y no
+// contiene INSERT, UPDATE, DELETE, MERGE ni INTO (una CTE de PostgreSQL puede escribir; SELECT … INTO crea una tabla).
+func isReadOnlySelect(sql, drv string) bool {
+	words := sqlWords(sql, drv)
+	if len(words) == 0 {
+		return false
+	}
+	switch words[0] {
+	case "SELECT", "WITH", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN":
+	default:
+		return false
+	}
+	for _, w := range words {
+		switch w {
+		case "INSERT", "UPDATE", "DELETE", "MERGE", "INTO":
+			return false
+		}
+	}
+	return true
+}

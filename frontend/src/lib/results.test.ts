@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { abbreviate, changesSchema, defaultResultIdx, MESSAGES, needsTabs, rowResults, shownResult, summary } from './results'
+import { hasOrderBy, abbreviate, changesSchema, defaultResultIdx, MESSAGES, needsTabs, rowResults, shownResult, summary } from './results'
 import type { ExecResult } from './api'
 
 const res = (isQuery: boolean, extra: Record<string, unknown> = {}) =>
@@ -74,5 +74,14 @@ describe('summary', () => {
     expect(summary(exec([res(true), res(false)]), 1).text).toBe('2 filas afectadas · 5 ms')
     expect(summary(exec([res(false), res(false)]), MESSAGES).text).toBe('2 sentencias · 9 ms')
     expect(summary(exec([]), MESSAGES).text).toBe('Nada que ejecutar')
+  })
+})
+
+describe('hasOrderBy', () => {
+  it('ignora cadenas y comentarios', () => {
+    expect(hasOrderBy('SELECT * FROM t ORDER BY id')).toBe(true)
+    expect(hasOrderBy('select * from t\norder   by id desc')).toBe(true)
+    expect(hasOrderBy('SELECT * FROM t')).toBe(false)
+    expect(hasOrderBy("SELECT 'order by x' FROM t -- order by y")).toBe(false)
   })
 })
