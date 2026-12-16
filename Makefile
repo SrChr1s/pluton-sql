@@ -5,7 +5,7 @@ GOFLAGS_OVERLAY := -overlay=$(OVERLAY)
 WAILS ?= wails
 TAGS ?= webkit2_41
 
-.PHONY: overlay build build-windows dev test test-frontend test-integration install uninstall package-linux installer-windows package-windows
+.PHONY: overlay build build-windows dev test test-frontend test-parity test-integration install uninstall package-linux installer-windows package-windows
 
 # Versión de los paquetes. Mantenla igual que info.productVersion de wails.json (la usa el instalador de Windows).
 VERSION ?= 0.1.14
@@ -33,6 +33,11 @@ test: overlay
 # Tests del frontend (lógica pura: autocompletado de SQL).
 test-frontend:
 	cd frontend && npm test
+
+# Genera scripts SQL aleatorios, los parte con el divisor de Go y comprueba que el de TypeScript los parte igual.
+test-parity:
+	CHAOS_PARITY_OUT=$(CURDIR)/build/parity.json GOFLAGS=-overlay=$(CURDIR)/build/_overlay/overlay.json go test -count=1 -run TestChaosParityDump ./internal/service/
+	cd frontend && CHAOS_PARITY_IN=$(CURDIR)/build/parity.json npx vitest run src/lib/chaos.parity.test.ts
 
 # Levanta PostgreSQL y MariaDB en Docker (puertos 15432 y 13306) y ejecuta los tests de integración.
 test-integration:

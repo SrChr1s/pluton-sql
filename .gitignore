@@ -6,3 +6,4 @@ build/_overlay
 frontend/package.json.md5
 dist
 build/windows/installer/tmp
+build/parity.json
