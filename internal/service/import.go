@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -130,28 +132,83 @@ func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error)
 	}
 	defer r.Close()
 
-	params := make([]string, len(cols))
 	quoted := make([]string, len(cols))
 	for i, c := range cols {
-		params[i], quoted[i] = d.Param(i+1), d.Quote(c)
+		quoted[i] = d.Quote(c)
 	}
-	stmt := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qualified(d, req.Table), strings.Join(quoted, ", "), strings.Join(params, ", "))
+	// Se insertan varias filas por sentencia: una por viaje al servidor limita la velocidad a la latencia (con la
+	// red real, 1 ms por fila son 1000 filas/s). El tamaño del lote lo limita el máximo de parámetros del motor.
+	maxParams := 30000
+	if d.Name() == "mssql" {
+		// El límite del motor es 2100, pero con más de unos cientos de parámetros SQL Server tarda mucho más por fila
+		// (20 000 filas: 0,55 s con 100 parámetros, 2,9 s con 2000). 200 es el compromiso con los viajes por la red.
+		maxParams = 200
+	}
+	batchRows := max(1, min(importBatchRows, maxParams/len(cols)))
+	insertSQL := func(n int) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "INSERT INTO %s (%s) VALUES ", qualified(d, req.Table), strings.Join(quoted, ", "))
+		p := 1
+		for r := 0; r < n; r++ {
+			if r > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteByte('(')
+			for c := range cols {
+				if c > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(d.Param(p))
+				p++
+			}
+			b.WriteByte(')')
+		}
+		return b.String()
+	}
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() // no-op tras Commit
-	prep, err := tx.PrepareContext(ctx, stmt)
+	defer func() { tx.Rollback() }() // no-op tras Commit
+	full, err := tx.PrepareContext(ctx, insertSQL(batchRows))
 	if err != nil {
 		return nil, err
 	}
-	defer prep.Close()
+	defer full.Close()
 
 	start := time.Now()
 	res := &ImportResult{}
-	args := make([]any, len(cols))
+	args := make([]any, 0, batchRows*len(cols))
+	lines := make([]int, 0, batchRows)
 	lastEmit := time.Now()
+	// flush inserta las filas acumuladas. Si el lote falla se busca la fila culpable repitiendo el lote fila a fila en
+	// otra transacción (la principal se revierte primero, para soltar sus bloqueos), para dar el número de línea exacto.
+	flush := func() error {
+		if len(lines) == 0 {
+			return nil
+		}
+		var err error
+		if len(lines) == batchRows {
+			_, err = full.ExecContext(ctx, args...)
+		} else {
+			_, err = tx.ExecContext(ctx, insertSQL(len(lines)), args...)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			tx.Rollback() // suelta los bloqueos antes de repetir el lote en otra transacción
+			return s.locateImportError(ctx, db, insertSQL(1), len(cols), args, lines, err)
+		}
+		res.Inserted += int64(len(lines))
+		args, lines = args[:0], lines[:0]
+		if time.Since(lastEmit) > 250*time.Millisecond {
+			s.events.Emit("import:progress", map[string]any{"id": id, "rows": res.Inserted})
+			lastEmit = time.Now()
+		}
+		return nil
+	}
 	for {
 		rec, err := r.Next()
 		if errors.Is(err, io.EOF) {
@@ -167,34 +224,64 @@ func (s *ImportService) Run(id string, req ImportRequest) (*ImportResult, error)
 		for i, c := range cols {
 			v := rec[srcs[i]]
 			if v == "" && (req.EmptyAsNull || !isTextual(types[c])) {
-				args[i] = nil // una cadena vacía no es un número ni una fecha válidos: se toma como NULL
+				var nv any // una cadena vacía no es un número ni una fecha válidos: se toma como NULL
 				if binaryRe.MatchString(types[c]) {
-					args[i] = []byte(nil) // el driver de SQL Server envía un NULL sin tipo como nvarchar, y no se convierte a varbinary
+					nv = []byte(nil) // el driver de SQL Server envía un NULL sin tipo como nvarchar, y no se convierte a varbinary
 				}
+				args = append(args, nv)
 			} else {
-				args[i] = importValue(v, types[c])
+				args = append(args, importValue(v, types[c]))
 			}
 		}
-		if _, err := prep.ExecContext(ctx, args...); err != nil {
-			if ctx.Err() != nil {
-				res.Cancelled = true
-				return res, nil
+		lines = append(lines, line)
+		if len(lines) == batchRows {
+			if err := flush(); err != nil {
+				if ctx.Err() != nil {
+					res.Cancelled = true
+					return res, nil
+				}
+				return nil, err
 			}
-			return nil, fmt.Errorf("línea %d: %w (no se importó nada)", line, err)
-		}
-		res.Inserted++
-		if res.Inserted%500 == 0 && time.Since(lastEmit) > 250*time.Millisecond {
-			s.events.Emit("import:progress", map[string]any{"id": id, "rows": res.Inserted})
-			lastEmit = time.Now()
 		}
 	}
 	if ctx.Err() != nil {
 		res.Cancelled = true
 		return res, nil
 	}
+	if err := flush(); err != nil {
+		if ctx.Err() != nil {
+			res.Cancelled = true
+			return res, nil
+		}
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res, nil
+}
+
+// importBatchRows es el máximo de filas por sentencia INSERT al importar.
+var importBatchRows = 500
+
+// locateImportError repite un lote fallido fila a fila para saber cuál falló. Las filas de lotes anteriores ya no
+// están (la transacción principal se revirtió), así que un choque con ellas solo se puede situar dentro del lote.
+func (s *ImportService) locateImportError(ctx context.Context, db *sql.DB, one string, ncols int, args []any, lines []int, cause error) error {
+	first, last := lines[0], lines[len(lines)-1]
+	rangeErr := fmt.Errorf("entre las líneas %d y %d: %w (no se importó nada)", first, last, cause)
+	if len(lines) == 1 {
+		return fmt.Errorf("línea %d: %w (no se importó nada)", first, cause)
+	}
+	tx2, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return rangeErr
+	}
+	defer tx2.Rollback()
+	for i, line := range lines {
+		if _, err := tx2.ExecContext(ctx, one, args[i*ncols:(i+1)*ncols]...); err != nil {
+			return fmt.Errorf("línea %d: %w (no se importó nada)", line, err)
+		}
+	}
+	return rangeErr
 }
