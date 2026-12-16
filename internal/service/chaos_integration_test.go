@@ -600,7 +600,11 @@ func TestChaosCompoundBodies(t *testing.T) {
 func TestChaosRejectedScriptOpensNoTx(t *testing.T) {
 	forEngines(t, func(t *testing.T, e chaosEngine, q *QueryService, db, other *sql.DB) {
 		res, err := q.Execute("q", "t", "p", "", "INSERT INTO chaos_t VALUES (1); COMMIT", true)
-		if err != nil || res.Error == "" || res.ErrorStmt != 2 {
+		wantStmt := 2
+		if e.name == "mssql" {
+			wantStmt = 1 // sin GO es un solo lote
+		}
+		if err != nil || res.Error == "" || res.ErrorStmt != wantStmt {
 			t.Fatalf("debía rechazarse en la sentencia 2: %v %+v", err, res)
 		}
 		if q.TxState("t").Active {
