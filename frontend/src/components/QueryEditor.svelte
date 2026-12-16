@@ -141,7 +141,10 @@
       return true
     }
     // Se conservan los espacios y saltos de línea de los extremos de lo que se formatea.
-    out = text.match(/^\s*/)![0] + out.trim() + text.match(/\s*$/)![0]
+    // (sin regex /\s*$/: sobre una racha larga de espacios no al final es cuadrática y congelaba el editor)
+    const lead = text.length - text.trimStart().length
+    const trail = text.length - text.trimEnd().length
+    out = text.slice(0, lead) + out.trim() + (trail > 0 ? text.slice(text.length - trail) : '')
     if (out !== text) view.dispatch({ changes: { from, to, insert: out }, selection: { anchor: from + out.length }, scrollIntoView: true })
     view.focus()
     return true

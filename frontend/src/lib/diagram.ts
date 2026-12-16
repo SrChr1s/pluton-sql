@@ -100,7 +100,7 @@ function layers(names: string[], parents: Map<string, Set<string>>): Map<string,
  * capa para cruzar pocas flechas; las tablas sin ninguna relación van en una cuadrícula debajo.
  */
 export function layout(tables: DTable[], schema: string): Record<string, Box> {
-  const boxes: Record<string, Box> = {}
+  const boxes: Record<string, Box> = Object.create(null) // sin prototipo: una tabla llamada «__proto__» o «constructor» es una clave más
   for (const t of tables) {
     const { shown, hidden } = shownColumns(t)
     boxes[t.name] = { x: 0, y: 0, ...boxSize(t, shown, hidden), shown, hidden }
@@ -125,8 +125,8 @@ export function layout(tables: DTable[], schema: string): Record<string, Box> {
 
   // Barrido por baricentros: cada tabla busca la posición media de sus vecinas en las demás capas.
   const rank = new Map<string, number>()
-  const rerank = () => cols.forEach((c) => c.forEach((n, i) => rank.set(n, c.length > 1 ? i / (c.length - 1) : 0.5)))
-  rerank()
+  const rerankCol = (c: string[]) => c.forEach((n, i) => rank.set(n, c.length > 1 ? i / (c.length - 1) : 0.5))
+  cols.forEach(rerankCol)
   const sweep = (order: number[], nb: Map<string, Set<string>>) => {
     for (const i of order) {
       const key = (n: string) => {
@@ -134,7 +134,7 @@ export function layout(tables: DTable[], schema: string): Record<string, Box> {
         return v.length ? v.reduce((a, b) => a + b, 0) / v.length : rank.get(n)!
       }
       cols[i].sort((a, b) => key(a) - key(b) || a.localeCompare(b))
-      rerank()
+      rerankCol(cols[i]) // solo la capa que cambió: recalcular todas era cuadrático en cadenas largas
     }
   }
   const forward = cols.map((_, i) => i)
@@ -205,7 +205,7 @@ export function bounds(boxes: Record<string, Box>): Rect | null {
  * la esquina superior izquierda (el resto se alcanza arrastrando) en lugar de dejar el texto ilegible.
  */
 export function fitTransform(r: Rect | null, vw: number, vh: number, margin = 40, minK = 0.05): { x: number; y: number; k: number; clipped: boolean } {
-  if (!r || vw <= 0 || vh <= 0) return { x: 0, y: 0, k: 1, clipped: false }
+  if (!r || !(vw > 0) || !(vh > 0)) return { x: 0, y: 0, k: 1, clipped: false }
   const k = Math.min(1, (vw - margin * 2) / Math.max(1, r.w), (vh - margin * 2) / Math.max(1, r.h))
   if (k < minK) return { k: minK, x: margin - r.x * minK, y: margin - r.y * minK, clipped: true }
   const kk = Math.max(0.05, k)

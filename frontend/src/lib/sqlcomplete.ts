@@ -66,10 +66,26 @@ export function lexState(text: string): 'code' | 'string' | 'comment' {
   return 'code'
 }
 
-/** Sentencia que contiene la posición: entre el ";" anterior y el siguiente. */
+const MAX_BOUNDARY_TRIES = 24
+const TAIL_CHARS = 400
+
+/**
+ * Sentencia que contiene la posición: entre el ";" anterior y el siguiente. Un ";" dentro de una cadena o un
+ * comentario no es un límite. Se comprueba con lexState (lineal) y con un tope de candidatos, para que un texto con
+ * miles de ";" dentro de una cadena no vuelva cuadrático lo que se ejecuta en cada tecla.
+ */
 function statementAround(text: string, pos: number): { stmt: string; start: number } {
-  const start = text.lastIndexOf(';', pos - 1) + 1
-  const end = text.indexOf(';', pos)
+  let start = 0
+  let tries = 0
+  for (let i = text.lastIndexOf(';', pos - 1); i >= 0; i = text.lastIndexOf(';', i - 1)) {
+    if (++tries > MAX_BOUNDARY_TRIES) { start = text.lastIndexOf(';', pos - 1) + 1; break }
+    if (lexState(text.slice(0, i)) === 'code') { start = i + 1; break }
+  }
+  let end = -1
+  tries = 0
+  for (let i = text.indexOf(';', pos); i >= 0; i = text.indexOf(';', i + 1)) {
+    if (++tries > MAX_BOUNDARY_TRIES || lexState(text.slice(start, i)) === 'code') { end = i; break }
+  }
   return { stmt: text.slice(start, end < 0 ? text.length : end), start }
 }
 
@@ -158,7 +174,10 @@ export function complete(text: string, pos: number, index: SchemaIndex | null, d
   if (lexState(upto) !== 'code') return null
 
   // Cadena de identificadores que termina en el cursor: [calificador.]*[parcial]
-  const tail = upto.match(new RegExp(String.raw`((?:${IDENT}\s*\.\s*)*)("(?:[^"]|"")*|` + '`(?:[^`]|``)*' + String.raw`|\[(?:[^\]]|\]\])*|[A-Za-z_][\w$]*)?$`))
+  // Solo se mira el final: la expresión no está anclada al principio y, sobre una sentencia larga con palabras
+  // largas (un comentario o un texto de 200 KB), probar cada posición era cuadrático (89 s por pulsación).
+  const tailText = upto.length > TAIL_CHARS ? upto.slice(-TAIL_CHARS) : upto
+  const tail = tailText.match(new RegExp(String.raw`((?:${IDENT}\s*\.\s*)*)("(?:[^"]|"")*|` + '`(?:[^`]|``)*' + String.raw`|\[(?:[^\]]|\]\])*|[A-Za-z_][\w$]*)?$`))
   if (!tail) return null
   const qualifier = tail[1] ?? ''
   const partial = tail[2] ?? ''
