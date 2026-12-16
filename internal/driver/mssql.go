@@ -292,6 +292,25 @@ func (m mssql) TableScript(ctx context.Context, db *sql.DB, schema, table string
 		}
 		lines = append(lines, l)
 	}
+	// Restricciones CHECK (de mejor esfuerzo, como las columnas especiales).
+	if rows, err := db.QueryContext(ctx, `SELECT name, definition, is_disabled FROM sys.check_constraints
+		WHERE parent_object_id = OBJECT_ID(@p1) AND parent_column_id >= 0 ORDER BY name`, qn); err == nil {
+		for rows.Next() {
+			var name, def string
+			var disabled bool
+			if rows.Scan(&name, &def, &disabled) == nil && !disabled {
+				lines = append(lines, "    CONSTRAINT "+m.Quote(name)+" CHECK "+def)
+			}
+		}
+		rows.Close()
+	}
+	if trg, err := queryStrings(ctx, db, `SELECT OBJECT_DEFINITION(object_id) FROM sys.triggers
+		WHERE parent_id = OBJECT_ID(@p1) AND is_ms_shipped = 0 AND OBJECT_DEFINITION(object_id) IS NOT NULL ORDER BY name`, qn); err == nil {
+		for _, s := range trg {
+			ts.Triggers = append(ts.Triggers, strings.TrimSpace(s))
+		}
+	}
+	extra := m.indexExtras(ctx, db, qn)
 	for _, ix := range idxs {
 		q := make([]string, len(ix.Columns))
 		for i, c := range ix.Columns {
@@ -305,7 +324,26 @@ func (m mssql) TableScript(ctx context.Context, db *sql.DB, schema, table string
 			if ix.Unique {
 				u = "UNIQUE "
 			}
-			ts.Indexes = append(ts.Indexes, "CREATE "+u+"INDEX "+m.Quote(ix.Name)+" ON "+qn+" ("+strings.Join(q, ", ")+");")
+			stmt := "CREATE " + u + "INDEX " + m.Quote(ix.Name) + " ON " + qn + " (" + strings.Join(q, ", ") + ")"
+			if x, ok := extra[ix.Name]; ok {
+				for i, c := range ix.Columns {
+					if x.desc[c] {
+						q[i] += " DESC"
+					}
+				}
+				stmt = "CREATE " + u + "INDEX " + m.Quote(ix.Name) + " ON " + qn + " (" + strings.Join(q, ", ") + ")"
+				if len(x.include) > 0 {
+					inc := make([]string, len(x.include))
+					for i, c := range x.include {
+						inc[i] = m.Quote(c)
+					}
+					stmt += " INCLUDE (" + strings.Join(inc, ", ") + ")"
+				}
+				if x.filter != "" {
+					stmt += " WHERE " + x.filter
+				}
+			}
+			ts.Indexes = append(ts.Indexes, stmt+";")
 		}
 	}
 	for _, fk := range fks {
@@ -318,4 +356,45 @@ func (m mssql) TableScript(ctx context.Context, db *sql.DB, schema, table string
 	}
 	ts.Create = "CREATE TABLE " + qn + " (\n" + strings.Join(lines, ",\n") + "\n);"
 	return ts, nil
+}
+
+// indexExtra es lo que ListIndexes no cuenta de un índice: columnas incluidas, orden descendente y filtro.
+type indexExtra struct {
+	include []string
+	desc    map[string]bool
+	filter  string
+}
+
+// indexExtras lee las particularidades de los índices de una tabla. Es de mejor esfuerzo: si falla, los índices
+// se escriben solo con sus columnas.
+func (m mssql) indexExtras(ctx context.Context, db *sql.DB, qn string) map[string]indexExtra {
+	out := map[string]indexExtra{}
+	rows, err := db.QueryContext(ctx, `SELECT i.name, ISNULL(i.filter_definition, ''), c.name, ic.is_included_column, ic.is_descending_key
+		FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+		JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+		WHERE i.object_id = OBJECT_ID(@p1) AND i.name IS NOT NULL
+		ORDER BY i.name, ic.is_included_column, ic.key_ordinal, ic.index_column_id`, qn)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var idx, filter, col string
+		var included, desc bool
+		if rows.Scan(&idx, &filter, &col, &included, &desc) != nil {
+			continue
+		}
+		x := out[idx]
+		if x.desc == nil {
+			x.desc = map[string]bool{}
+		}
+		x.filter = filter
+		if included {
+			x.include = append(x.include, col)
+		} else if desc {
+			x.desc[col] = true
+		}
+		out[idx] = x
+	}
+	return out
 }

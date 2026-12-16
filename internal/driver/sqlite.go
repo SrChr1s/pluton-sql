@@ -210,6 +210,11 @@ func (sqlite) TableScript(ctx context.Context, db *sql.DB, _, table string) (Tab
 	for _, s := range idx {
 		ts.Indexes = append(ts.Indexes, s+";")
 	}
+	if trg, err := queryStrings(ctx, db, `SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name`, table); err == nil {
+		for _, s := range trg {
+			ts.Triggers = append(ts.Triggers, s+";")
+		}
+	}
 	// Columnas generadas (hidden 2 = virtual, 3 = almacenada); de mejor esfuerzo, requiere SQLite 3.26.
 	if names, err := queryStrings(ctx, db, `SELECT name FROM pragma_table_xinfo(?) WHERE hidden IN (2, 3)`, table); err == nil {
 		ts.SkipColumns = names

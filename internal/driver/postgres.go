@@ -345,5 +345,15 @@ func (p postgres) describe(ctx context.Context, db *sql.DB, schema, table string
 		}
 		ts.Indexes = append(ts.Indexes, def+";")
 	}
-	return "", ts, idx.Err()
+	if err := idx.Err(); err != nil {
+		return "", ts, err
+	}
+	idx.Close()
+	// Triggers propios del usuario (los internos respaldan claves foráneas); de mejor esfuerzo.
+	if trg, err := queryStrings(ctx, db, `SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = $1::oid AND NOT tgisinternal ORDER BY tgname`, oid); err == nil {
+		for _, s := range trg {
+			ts.Triggers = append(ts.Triggers, s+";")
+		}
+	}
+	return "", ts, nil
 }

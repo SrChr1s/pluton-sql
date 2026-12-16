@@ -94,6 +94,9 @@ type TableScript struct {
 	// Comments son las sentencias que fijan los comentarios de columna, para ejecutar tras el CREATE TABLE.
 	// Vacío en MySQL (el COMMENT va dentro del CREATE) y en SQLite.
 	Comments []string `json:"comments"`
+	// Triggers son los CREATE TRIGGER de la tabla, para ejecutar al final (tras los datos, para que no se
+	// disparen al cargarlos, y tras las funciones que algunos usan).
+	Triggers []string `json:"triggers"`
 }
 
 // Dialect encapsula DSN y consultas de catálogo de un motor.

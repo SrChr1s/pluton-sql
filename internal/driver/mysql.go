@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -174,6 +176,7 @@ func (d mysqlDialect) TableScript(ctx context.Context, db *sql.DB, _, table stri
 		return ts, err
 	}
 	ts.Create = create
+	ts.Triggers = d.tableTriggers(ctx, db, table)
 	// De mejor esfuerzo. "DEFAULT_GENERATED" (valor por defecto con expresión) sí se puede insertar.
 	if names, err := queryStrings(ctx, db, `SELECT column_name FROM information_schema.columns
 		WHERE table_schema=DATABASE() AND table_name=?
@@ -181,4 +184,40 @@ func (d mysqlDialect) TableScript(ctx context.Context, db *sql.DB, _, table stri
 		ts.SkipColumns = names
 	}
 	return ts, nil
+}
+
+var mysqlDefiner = regexp.MustCompile("(?i)\\sDEFINER\\s*=\\s*(`[^`]*`|'[^']*'|[\\w%.$-]+)@(`[^`]*`|'[^']*'|[\\w%.$-]+)")
+
+// tableTriggers devuelve el CREATE TRIGGER de cada trigger de la tabla, sin la cláusula DEFINER: el usuario que
+// los creó puede no existir donde se ejecute el script. Es de mejor esfuerzo.
+func (d mysqlDialect) tableTriggers(ctx context.Context, db *sql.DB, table string) []string {
+	names, err := queryStrings(ctx, db, `SELECT trigger_name FROM information_schema.triggers
+		WHERE trigger_schema = DATABASE() AND event_object_table = ? ORDER BY trigger_name`, table)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, n := range names {
+		rows, err := db.QueryContext(ctx, "SHOW CREATE TRIGGER "+d.Quote(n))
+		if err != nil {
+			continue
+		}
+		cols, _ := rows.Columns()
+		if rows.Next() {
+			vals := make([]sql.NullString, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if rows.Scan(ptrs...) == nil {
+				for i, c := range cols {
+					if strings.HasPrefix(c, "SQL Original Statement") && vals[i].Valid {
+						out = append(out, strings.TrimSpace(mysqlDefiner.ReplaceAllString(vals[i].String, "")))
+					}
+				}
+			}
+		}
+		rows.Close()
+	}
+	return out
 }
