@@ -125,6 +125,72 @@ func (mysqlDialect) ListAllColumns(ctx context.Context, db *sql.DB) ([]ColumnRef
 	return scanColumnRefs(rows, maxAllColumns)
 }
 
+// inList devuelve «?,?,?» y los argumentos para una lista IN.
+func inList(names []string) (string, []any) {
+	args := make([]any, len(names))
+	for i, n := range names {
+		args[i] = n
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", len(names)), ","), args
+}
+
+func (mysqlDialect) ListColumnsFor(ctx context.Context, db *sql.DB, _ string, tables []string) (map[string][]ColumnInfo, error) {
+	out := map[string][]ColumnInfo{}
+	if len(tables) == 0 {
+		return out, nil
+	}
+	in, args := inList(tables)
+	rows, err := db.QueryContext(ctx, `SELECT table_name, column_name, column_type, is_nullable='YES', COALESCE(NULLIF(column_default,'NULL'),''), column_key='PRI', extra LIKE '%auto_increment%', column_comment
+		FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name IN (`+in+`) ORDER BY table_name, ordinal_position`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		var c ColumnInfo
+		if err := rows.Scan(&t, &c.Name, &c.Type, &c.Nullable, &c.Default, &c.PrimaryKey, &c.AutoIncrement, &c.Comment); err != nil {
+			return nil, err
+		}
+		out[t] = append(out[t], c)
+	}
+	return out, rows.Err()
+}
+
+func (mysqlDialect) ListForeignKeysFor(ctx context.Context, db *sql.DB, _ string, tables []string) (map[string][]ForeignKeyInfo, error) {
+	out := map[string][]ForeignKeyInfo{}
+	if len(tables) == 0 {
+		return out, nil
+	}
+	in, args := inList(tables)
+	rows, err := db.QueryContext(ctx, `
+		SELECT k.table_name, k.constraint_name, k.column_name, k.referenced_table_schema, k.referenced_table_name, k.referenced_column_name,
+		       r.update_rule, r.delete_rule
+		FROM information_schema.key_column_usage k
+		JOIN information_schema.referential_constraints r
+		  ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name
+		WHERE k.table_schema = DATABASE() AND k.table_name IN (`+in+`) AND k.referenced_table_name IS NOT NULL
+		ORDER BY k.table_name, k.constraint_name, k.ordinal_position`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byTable := map[string][]fkRow{}
+	for rows.Next() {
+		var t string
+		var r fkRow
+		if err := rows.Scan(&t, &r.name, &r.column, &r.refSchema, &r.refTable, &r.refColumn, &r.onUpdate, &r.onDelete); err != nil {
+			return nil, err
+		}
+		r.onUpdate, r.onDelete = fkAction(r.onUpdate), fkAction(r.onDelete)
+		byTable[t] = append(byTable[t], r)
+	}
+	for t, rs := range byTable {
+		out[t] = groupForeignKeys(rs)
+	}
+	return out, rows.Err()
+}
+
 func (mysqlDialect) ListForeignKeys(ctx context.Context, db *sql.DB, _, table string) ([]ForeignKeyInfo, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT k.constraint_name, k.column_name, k.referenced_table_schema, k.referenced_table_name, k.referenced_column_name,

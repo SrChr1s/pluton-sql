@@ -62,6 +62,10 @@ func buildDiagram(c context.Context, db *sql.DB, d driver.Dialect, database, sch
 
 	tables := make([]DiagramTable, len(names))
 	errs := make([]string, len(names))
+	if bulk, ok := d.(driver.BulkReader); ok && bulkDiagram(c, db, bulk, database, schema, names, tables) {
+		out.Tables = tables
+		return out, nil
+	}
 	sem := make(chan struct{}, diagramWorkers)
 	var wg sync.WaitGroup
 	for i, name := range names {
@@ -133,4 +137,31 @@ func referencingTables(c context.Context, db *sql.DB, d driver.Dialect, database
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// bulkDiagram rellena tables con dos consultas para todas las tablas. Si alguna falla devuelve false y el llamador
+// usa el camino tabla a tabla, que además informa de los errores por tabla.
+func bulkDiagram(c context.Context, db *sql.DB, bulk driver.BulkReader, database, schema string, names []string, tables []DiagramTable) bool {
+	cols, err := bulk.ListColumnsFor(c, db, schema, names)
+	if err != nil {
+		return false
+	}
+	fks, err := bulk.ListForeignKeysFor(c, db, schema, names)
+	if err != nil {
+		return false
+	}
+	for i, name := range names {
+		t := DiagramTable{Schema: schema, Name: name, Columns: []driver.ColumnInfo{}, ForeignKeys: []driver.ForeignKeyInfo{}}
+		if cs := cols[name]; cs != nil {
+			t.Columns = cs
+		}
+		if fs := fks[name]; fs != nil {
+			for j := range fs {
+				fs[j].RefSchema = diagramRefSchema(schema, database, fs[j].RefSchema)
+			}
+			t.ForeignKeys = fs
+		}
+		tables[i] = t
+	}
+	return true
 }

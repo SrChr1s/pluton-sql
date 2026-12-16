@@ -147,6 +147,14 @@ type Opener interface {
 	Open(p config.ConnectionProfile, password, database string) (*sql.DB, error)
 }
 
+// BulkReader es opcional: lee el catálogo de varias tablas en una consulta en vez de dos por tabla. El diagrama lo
+// usa cuando el motor lo tiene (information_schema de MariaDB tarda ~40 ms por consulta aunque sea de una tabla).
+// Las tablas sin columnas o sin claves no aparecen en el mapa.
+type BulkReader interface {
+	ListColumnsFor(ctx context.Context, db *sql.DB, schema string, tables []string) (map[string][]ColumnInfo, error)
+	ListForeignKeysFor(ctx context.Context, db *sql.DB, schema string, tables []string) (map[string][]ForeignKeyInfo, error)
+}
+
 var registry = map[string]Dialect{}
 
 func register(d Dialect) { registry[d.Name()] = d }
