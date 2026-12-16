@@ -4,7 +4,6 @@ package service
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -211,16 +210,6 @@ var typeCases = map[string][]typeCase{
 		{"c_dt", "datetime", "'2024-02-29 23:59:59.003'"}, {"c_date", "date", "'2024-02-29'"}, {"c_time", "time(4)", "'23:59:59.1234'"}, {"c_money", "money", "12.34"},
 		{"c_xml", "xml", "'<a b=\"1\">x</a>'"}, {"c_empty", "nvarchar(10)", "N''"}, {"c_small", "smalldatetime", "'2024-02-29 23:59:00'"}, {"c_variant", "sql_variant", "CAST(7 AS int)"},
 	},
-}
-
-func snapshot(t *testing.T, q *QueryService, tbl string) string {
-	t.Helper()
-	res, err := q.Execute("snap", "", "p", "", "SELECT * FROM "+tbl+" ORDER BY 1", false)
-	if err != nil || res.Error != "" {
-		t.Fatalf("snapshot: %v %q", err, res.Error)
-	}
-	b, _ := json.Marshal(res.Results[0].Result.Rows)
-	return string(b)
 }
 
 // Cada tipo: exportar la fila a SQL, borrar, volver a ejecutar el archivo y comparar la fila entera.
