@@ -41,7 +41,7 @@ describe('rendimiento y límites (nada debe congelar la interfaz)', () => {
   it('plan con una cadena de 5000 nodos', () => {
     let root = { op: 'n', detail: '', rows: 1, cost: 1, actual: false, actualRows: 0, actualMs: 0, loops: 1, children: [] } as unknown as PlanNode
     const top = root
-    for (let i = 0; i < 5000; i++) { const c = { ...root, children: [] } as PlanNode; root.children = [c]; root = c }
+    for (let i = 0; i < 5000; i++) { const c = { ...root, children: [] } as unknown as PlanNode; root.children = [c]; root = c }
     expect(() => flatten(top)).not.toThrow()
     expect(() => hottest(top)).not.toThrow()
   })
